@@ -10,7 +10,9 @@ function validate(value){
  const a=inputValue(value.line1,52,'Line 1'),b=inputValue(value.line2,52,'Line 2');
  const color=String(value.color??'');
  if(!/^#[0-9a-f]{6}$/i.test(color))throw Error('Select a valid sign face color.');
- return {project,a,b,color};
+ const version=value.version??1;
+ if(!Number.isSafeInteger(version)||version<1)throw Error('Invalid layout version.');
+ return {project,a,b,color,version};
 }
 async function generate(value, libs, encoded){
  const i=validate(value),P=libs.PDFLib, doc=await P.PDFDocument.create();
@@ -45,7 +47,7 @@ async function generate(value, libs, encoded){
  t(42,120,'Replace the placeholder emblem in the approved artwork before production.',11,regular,gray);
  rounded(42,70,1140,34,4,rgb('F2F3F5'));t(55,82,'Layout concept / Not to scale / Not a permit or fabrication drawing.',10,regular,gray);
  line(42,40,1182,40,.5,rgb('CDD0D5'));t(42,25,'MONUMENT SIGN / DESIGN A',8,regular,gray);
- const rev='REV 01 | 1 / 1';t(1182-regular.widthOfTextAtSize(rev,8),25,rev,8,regular,gray);
+ const rev='REV '+String(i.version).padStart(2,'0')+' | 1 / 1';t(1182-regular.widthOfTextAtSize(rev,8),25,rev,8,regular,gray);
  doc.setTitle(i.project+' - Monument Design A');doc.setCreator('Atlanta Wholesale LED');
  return doc.save();
 }
