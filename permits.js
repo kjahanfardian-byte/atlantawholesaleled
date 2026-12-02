@@ -169,6 +169,64 @@ function renderWorkspace(list){
  select.addEventListener('change',show);show();
 }
 
+
+const taskApi='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-permit-tasks';
+const taskCeil=(v)=>Math.max(0,Math.floor(v));
+function permitTaskDuration(start,end){
+ if(!start||!end)return 'Duration unknown';
+ const delta=Date.parse(end)-Date.parse(start);
+ if(!Number.isFinite(delta)||delta<0)return 'Duration unknown';
+ const sec=taskCeil(delta/1000), min=taskCeil(sec/60),hour=taskCeil(min/60),day=taskCeil(hour/24);
+ return day?day+'d '+hour%24+'h '+min%60+'m':hour?hour+'h '+min%60+'m':min?min+'m '+sec%60+'s':sec+'s';
+}
+function permitTaskTime(value){if(!value)return 'Unknown';const d=new Date(value);return Number.isNaN(d.getTime())?'Unknown':new Intl.DateTimeFormat('en-US',{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}).format(d);}
+const permitTimers=new Set();
+setInterval(()=>{for(const item of permitTimers){if(!item.node.isConnected){permitTimers.delete(item);continue;}item.node.textContent='Open · '+permitTaskDuration(item.start,new Date(Date.now()+item.offset).toISOString());}},1000);
+function renderChecklist(host,p){
+ const checklist=cardDetails('Checklist');checklist.open=true;
+ const list=el('ul',null,'permit-tasks');const notice=el('p',null,'muted');notice.setAttribute('role','status');
+ const form=el('form',null,'permit-task-add');const label=el('label','New task');const title=el('input');title.required=true;title.maxLength=180;label.append(title);
+ const add=el('button','Add task');add.type='submit';add.disabled=true;form.append(label,add);checklist.append(list,notice,form);host.append(checklist);
+ const token=currentToken();let current=[],writable=false,busy=false,attempt=null,offset=0;
+ const fallback=(p.check||[]).map((t,i)=>({task_id:'legacy-'+i,label:t.label,created_at:null,completed_at:null,done:!!t.done}));
+ function show(tasks){
+  for(const i of permitTimers)if(list.contains(i.node))permitTimers.delete(i);
+  list.replaceChildren();
+  for(const t of tasks){
+   const li=el('li');const text=el('span',t.label);
+   const box=el('input');box.type='checkbox';box.checked=t.done===true;box.disabled=t.done||busy||!writable;box.setAttribute('aria-label','Complete '+t.label);
+   box.addEventListener('change',()=>{if(box.checked&&!t.done)act('complete',t.task_id);});
+   const heading=el('div',null,'permit-task-name');heading.append(box,text);
+   const summary=el('p','Created: '+permitTaskTime(t.created_at)+' · '+(t.done?'Completed: '+permitTaskTime(t.completed_at):'Not completed'),'muted');
+   const duration=el('strong',t.done?'Finished · '+permitTaskDuration(t.created_at,t.completed_at):'Open · '+permitTaskDuration(t.created_at,new Date(Date.now()+offset).toISOString()));
+   if(!t.done&&t.created_at)permitTimers.add({node:duration,start:t.created_at,offset});
+   li.append(heading,summary,duration);list.append(li);
+  }
+  if(!tasks.length)list.append(el('li','No checklist tasks yet.','muted'));
+  add.disabled=busy||!writable;
+ }
+ async function act(action,id,label){
+  if(busy||(!writable&&action!=='list')||token!==currentToken())return;
+  busy=true;show(current);notice.textContent=action==='list'?'Loading task history…':'Saving…';
+  try{
+   const r=await fetch(taskApi,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({token,project:p.project,action,id,label})});
+   if(token!==currentToken()||!checklist.isConnected)return;
+   if(!r.ok)throw Error('Unavailable');
+   const d=await r.json();if(token!==currentToken()||!checklist.isConnected)return;
+   if(!Array.isArray(d.tasks))throw Error('Unavailable');
+   const wall=Date.parse(d.now);offset=Number.isFinite(wall)?wall-Date.now():0;
+   current=d.tasks;writable=true;
+   if(action==='add'){title.value='';attempt=null;}
+   notice.textContent=action==='complete'?'Completion recorded.':action==='add'?'Task added.':'';
+  }catch{
+   if(token!==currentToken()||!checklist.isConnected)return;
+   notice.textContent=action==='list'?'Task history unavailable. Imported checklist shown.':'Save not confirmed. Refresh or try again; the same action won’t create a duplicate.';
+  }finally{busy=false;if(token===currentToken()&&checklist.isConnected)show(current);}
+ }
+ form.addEventListener('submit',e=>{e.preventDefault();const name=title.value.trim();if(!name||busy||!writable)return;if(!attempt||attempt.name!==name)attempt={name,id:crypto.randomUUID()};act('add',attempt.id,name);});
+ current=fallback;show(current);if(p.project&&token)act('list');
+}
+
 function render(p,job) {
   const nav=el('div',null,'permit-job-nav');nav.setAttribute('aria-label','Job sections');
   const sections={};const buttons={};
@@ -196,9 +254,7 @@ function render(p,job) {
     entry.append(date,event.applicationIds.length?el('small',' · '+event.applicationIds.join(' / ')):el('small',' · Project'),el('p',event.sourceText));list.append(entry);
   }
   activity.append(list,el('p','From the Notion job page. Separate discussion comments were not included.','muted'));sections.activity.append(activity);
-  const checklist=cardDetails('Checklist · '+p.check.length);const tasks=el('ul');
-  for(const c of p.check)tasks.append(el('li',c.label+' · '+(c.done?'Done':'Open')));
-  checklist.append(tasks);sections.overview.append(checklist);
+  renderChecklist(sections.overview,p);
   const fields=cardDetails('Job fields · '+p.rows.length);const fieldGrid=el('div',null,'fields');
   for(const f of p.rows){const row=el('div',null,'field');row.append(el('strong',f.category),el('p','Complete: '+(f.complete||'Not provided')),el('p','Pending: '+(f.pending||'Not provided'),'muted'));fieldGrid.append(row);}
   fields.append(fieldGrid);sections.overview.append(fields);
