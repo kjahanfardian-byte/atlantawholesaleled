@@ -14,6 +14,104 @@ function cardDetails(title) {
   const d=el('details',null,'card');d.append(el('summary',title));return d;
 }
 const formatDate=s=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);return m?new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(s+'T00:00:00Z')):s;};
+
+const permitDrafts=new Map();
+let permitDraftToken=null;
+function permitTemplate(kind,p,s){
+ const addr=s.address||'[SITE ADDRESS]', name=s.name||'[BUSINESS NAME]', office=s.authority||'[PERMIT OFFICE]';
+ if(kind==='jurisdiction')return {
+  subject:'Sign Permit Inquiry - '+addr,
+  body:`Hello,
+
+We're a sign contractor looking to permit a new sign at ${addr}. The proposed scope is [SIGN TYPE, SIZE, MOUNTING AND ILLUMINATION].
+
+Could you confirm whether your office handles this site, the parcel ID and zoning, and where to file? Which forms and fees apply, and what size, height and setback rules should we check?
+
+Thank you,
+[SIGNER NAME]
+[COMPANY NAME]`};
+ if(kind==='code')return {
+  subject:'Sign Code Questions - '+name+' at '+addr,
+  body:`Hello,
+
+We are preparing a sign permit application for ${name} at ${addr} (Parcel [PARCEL ID]). The proposed sign is [SIGN TYPE, MOUNTING, DIMENSIONS, HEIGHT AND ILLUMINATION].
+
+Could you confirm the applicable zoning or overlay, allowed sign types, how sign area is measured, required setbacks and any illumination restrictions?
+
+Thank you,
+[SIGNER NAME]
+[COMPANY NAME]`};
+ if(kind==='size')return {
+  subject:'Sign Size Question - '+name+', '+addr,
+  body:`Hello,
+
+I'm preparing the proposed sign design for ${name} at ${addr} (Parcel [PARCEL ID], [ZONING]). The proposed sign is [SIGN TYPE, MOUNTING, SIZE AND PLACEMENT].
+
+Could you confirm if the proposed size is allowed? If not, what maximum size would you approve? [ADD DESIGN ATTACHMENT BEFORE SENDING]
+
+Thank you,
+[SIGNER NAME]
+[COMPANY NAME]`};
+ if(kind==='followup')return {
+  subject:'Re: [ORIGINAL SUBJECT]',
+  body:`Hello,
+
+I wanted to follow up on my email from [DATE OF FIRST EMAIL] about the proposed sign for ${name} at ${addr}. Could you help with the following?
+
+[RESTATE THE OPEN QUESTIONS]
+
+Thank you,
+[SIGNER NAME]
+[COMPANY NAME]`};
+ if(kind==='status')return {
+  subject:'Re: [ORIGINAL SUBJECT]',
+  body:`Hello,
+
+I'm following up with ${office} on the sign permit application for ${name} at ${addr}.
+
+Permit: [SELECT APPLICATION ID]
+Parcel: [PARCEL ID]
+
+Could you let us know the current review status and whether you need anything else from us?
+
+Thank you,
+[SIGNER NAME]
+[COMPANY NAME]`};
+ return {subject:'',body:''};
+}
+function renderPermitComposer(box,p,s){
+ const key=JSON.stringify([p.project||p.title,s.name,s.address]);
+ let draft=permitDrafts.get(key);
+ if(!draft){draft={kind:'jurisdiction',to:s.contact||'',cc:'',...permitTemplate('jurisdiction',p,s),edited:false};permitDrafts.set(key,draft);}
+ const d=el('details',null,'permit-composer');d.append(el('summary','Compose email'));
+ const note=el('p','Draft only. Gmail is not connected. Drafts stay in this tab and clear on refresh or sign-out. Verify the recipient before sending.','muted');d.append(note);
+ const make=(label,tag,initial)=>{
+  const wrap=el('label',null,'permit-compose-field');const input=el(tag);if(initial!=null)input.value=initial;
+  wrap.append(el('span',label),input);d.append(wrap);return input;
+ };
+ const kind=make('Template','select');
+ for(const [value,title] of [['jurisdiction','Jurisdiction and filing'],['code','Sign code questions'],['size','Design size check'],['followup','Follow-up on inquiry'],['status','Application status'],['blank','Blank email']]){const o=el('option',title);o.value=value;kind.append(o);}
+ kind.value=draft.kind;
+ const to=make('To','input',draft.to);to.type='email';to.multiple=true;
+ const cc=make('CC','input',draft.cc);cc.type='email';cc.multiple=true;
+ const subject=make('Subject','input',draft.subject);
+ const body=make('Message','textarea',draft.body);body.rows=10;
+ for(const [field,input] of Object.entries({to,cc,subject,body}))input.addEventListener('input',()=>{draft[field]=input.value;if(field==='subject'||field==='body')draft.edited=true;});
+ const action=el('button','Load template');action.type='button';
+ const copy=el('button','Copy draft');copy.type='button';
+ const feedback=el('p',null,'muted');feedback.setAttribute('role','status');
+ action.addEventListener('click',()=>{
+  if(draft.edited&&!window.confirm('Replace the subject and message with this template?'))return;
+  draft.kind=kind.value;const t=permitTemplate(kind.value,p,s);draft.subject=subject.value=t.subject;draft.body=body.value=t.body;draft.edited=false;
+  feedback.textContent='Template loaded. Review any fields in brackets.';
+ });
+ copy.addEventListener('click',async()=>{
+  const tmp=['To: '+to.value,...(cc.value?['CC: '+cc.value]:[]),'Subject: '+subject.value,'',body.value].join('\n');
+  try{await navigator.clipboard.writeText(tmp);feedback.textContent='Draft copied. Nothing was sent.';}catch{feedback.textContent='Clipboard unavailable. Select and copy the subject or message manually.';}
+ });
+ const buttons=el('div',null,'permit-compose-actions');buttons.append(action,copy);d.append(buttons,feedback);box.append(d);
+}
+
 function render(p) {
   const top=el('section',null,'card');top.append(el('h2',p.title),el('span',p.stage,'pill'),el('p','Deposit paid: '+p.deposit),el('p','Project stage is separate from each permit’s status.','muted'));projects.append(top);
   const section=el('section');section.append(el('h3','Sites and permit applications'));
@@ -23,7 +121,7 @@ function render(p) {
     box.append(el('p',s.applicationIds.length?'Applications: '+s.applicationIds.join(' · '):'No application ID in the export.'));
     box.append(el('p','Current permit status was not exported. See dated activity.','muted'));
     if(s.contact)box.append(el('p','Permit contact: '+s.contact));
-    addLink(box,s.form,s.formUrl);addLink(box,s.portal,s.portalUrl);grid.append(box);
+    addLink(box,s.form,s.formUrl);addLink(box,s.portal,s.portalUrl);renderPermitComposer(box,p,s);grid.append(box);
   }
   projects.append(section);
   const activity=cardDetails('Activity · '+p.events.length);activity.open=true;
@@ -46,7 +144,7 @@ function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session'
 let request=0;
 async function load(){
   const i=++request;projects.replaceChildren();retry.hidden=true;statusEl.hidden=false;
-  const token=currentToken();if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
+  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
   statusEl.textContent='Checking staff access…';
   try{
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store'});
