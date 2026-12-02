@@ -120,26 +120,75 @@ function clearPermitFiles(){
  for(const a of localPermitFiles.values())for(const f of a.values())URL.revokeObjectURL(f.url);
  localPermitFiles.clear();
 }
+
+const archiveApi='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-permit-files';
+const archiveFiles=new Map();
+function clearArchiveFiles(){
+ for(const entries of archiveFiles.values())for(const f of entries.values())if(f.url)URL.revokeObjectURL(f.url);
+ archiveFiles.clear();
+}
+async function archiveRequest(project,token,action,name){
+ if(!project||!token||token!==currentToken())throw Error('Staff sign-in required');
+ const r=await fetch(archiveApi,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({project,token,action,name})});
+ if(!r.ok||token!==currentToken())throw Error('Original unavailable');
+ return r;
+}
+
 function renderDesign(p,host){
- host.append(el('h3','Design & files'),el('p','Preview the job’s design images and supporting PDFs. The Notion export only included file names. Select the originals to preview them in this tab.','muted'));
+ host.append(el('h3','Design & files'),el('p','Preview the job’s design images and supporting PDFs. Shared originals open after staff sign-in. If an original is still missing, you can preview your local copy.','muted'));
  const key=p.project||p.title;
  if(!localPermitFiles.has(key))localPermitFiles.set(key,new Map());
  const files=localPermitFiles.get(key);
  const refs=p.refs||[];
+ const token=currentToken();
+ let shared=archiveFiles.get(key);
+ if(!shared){shared=new Map();archiveFiles.set(key,shared);}
+ let loaded=false,loadStarted=false, galleryVersion=0;
+ async function retrieve(entry,name){
+  if(entry.url)return entry.url;
+  if(!entry.pending)entry.pending=(async()=>{
+    const r=await archiveRequest(p.project,token,'get',name);
+    const blob=await r.blob();
+    if(currentToken()!==token)throw Error('Session changed');
+    entry.url=URL.createObjectURL(blob);return entry.url;
+  })().finally(()=>{entry.pending=null;});
+  return entry.pending;
+ }
  const known=refs.map(r=>getFileName(r.path));
  const label=el('label',null,'permit-file-label');label.append(el('span','Choose files to preview'));
  const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf';label.append(pick);
- const note=el('p','Nothing is uploaded or saved. Previews clear on refresh or sign-out.','muted');
+ const note=el('p','Choosing files below previews them on this device only. It does not upload them.','muted');
  const info=el('p',null,'muted');info.setAttribute('role','status');
  const gallery=el('div',null,'permit-gallery');
  function show(){
-  gallery.replaceChildren();
+  const version=++galleryVersion;gallery.replaceChildren();
   for(const r of refs){
    const title=r.label||getFileName(r.path);const name=getFileName(r.path);
    const item=el('article',null,'card');item.append(el('strong',title));
    if(title!==name)item.append(el('div',name,'muted'));
    const f=files.get(name);
-   if(!f){item.append(el('p','Original file not attached','muted'));gallery.append(item);continue;}
+   if(!f){
+    const publish=shared.get(name);
+    if(!publish){item.append(el('p',loaded?'Original file not attached':'Checking for a shared original…','muted'));gallery.append(item);continue;}
+    item.append(el('p','Shared with staff','muted'));
+    if(publish.type.startsWith('image/')){
+      const img=el('img');img.alt=title;img.loading='lazy';img.decoding='async';img.hidden=true;item.append(img);
+      const imgState=el('span','Loading image…','muted');item.append(imgState);
+      if(publish.url){img.src=publish.url;img.hidden=false;imgState.hidden=true;}
+      else retrieve(publish,name).then(url=>{
+        if(version===galleryVersion&&item.isConnected){img.src=url;img.hidden=false;imgState.hidden=true;}
+      }).catch(()=>{if(version===galleryVersion&&item.isConnected)imgState.textContent='Image unavailable. Try Download original.';});
+    }
+    const button=el('button',publish.type==='application/pdf'?'Download PDF':'Download original');button.type='button';
+    button.addEventListener('click',async()=>{
+     button.disabled=true;
+     try{const url=await retrieve(publish,name);if(currentToken()!==token||!item.isConnected)return;
+      const anchor=el('a');anchor.href=url;anchor.download=name;item.append(anchor);anchor.click();anchor.remove();
+     }catch{if(item.isConnected)info.textContent='Could not download the original. Try again.';}
+     finally{button.disabled=false;}
+    });
+    item.append(button);gallery.append(item);continue;
+   }
    if(f.type.startsWith('image/')){
     const img=el('img');img.alt=title;img.loading='lazy';img.decoding='async';img.src=f.url;item.append(img);
    }
@@ -160,6 +209,16 @@ function renderDesign(p,host){
  });
  host.append(label,note,info,gallery);
  const generator=el('section',null,'card');generator.append(el('h3','Generate design'),el('p','The monument-sign template was verified separately. On-site PDF generation and the day/night storefront templates are not connected yet.','muted'));host.append(generator);
+ host.activate=async()=>{
+  if(loadStarted||!p.project||!token)return;loadStarted=true;
+  try{
+   const r=await archiveRequest(p.project,token,'list');const data=await r.json();
+   if(!Array.isArray(data.files)||!host.isConnected||token!==currentToken())return;
+   for(const e of data.files){const old=shared.get(e.name);shared.set(e.name,old||{type:e.type});}
+   info.textContent=data.files.length+' of '+refs.length+' shared originals available.';
+  }catch{if(host.isConnected)info.textContent='Shared originals could not load. Reopen the workspace to retry.';}
+  finally{if(host.isConnected&&token===currentToken()){loaded=true;show();}}
+ };
 }
 function renderWorkspace(list){
  const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));
@@ -230,7 +289,7 @@ function renderChecklist(host,p){
 function render(p,job) {
   const nav=el('div',null,'permit-job-nav');nav.setAttribute('aria-label','Job sections');
   const sections={};const buttons={};
-  const change=key=>{for(const k of Object.keys(sections)){sections[k].hidden=k!==key;buttons[k].setAttribute('aria-pressed',String(k===key));}};
+  const change=key=>{for(const k of Object.keys(sections)){sections[k].hidden=k!==key;buttons[k].setAttribute('aria-pressed',String(k===key));}sections[key]?.activate?.();};
   for(const [key,title] of [['overview','Overview'],['outreach','Outreach'],['design','Design & files'],['activity','Activity']]){
    const button=el('button',title);button.type='button';button.addEventListener('click',()=>change(key));buttons[key]=button;nav.append(button);
    sections[key]=el('section',null,'permit-job-panel');sections[key].setAttribute('aria-label',title);
@@ -264,7 +323,7 @@ function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session'
 let request=0;
 async function load(){
   const i=++request;projects.replaceChildren();retry.hidden=true;statusEl.hidden=false;
-  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();clearPermitFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
+  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();clearPermitFiles();clearArchiveFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
   statusEl.textContent='Checking staff access…';
   try{
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store'});
