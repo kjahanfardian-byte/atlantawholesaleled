@@ -110,7 +110,7 @@ function renderPermitComposer(box,p,s){
   try{await navigator.clipboard.writeText(tmp);feedback.textContent=draft.attachment?'Draft text copied. Download and attach the PDF separately when sending.':'Draft copied. Nothing was sent.';}catch{feedback.textContent='Clipboard unavailable. Select and copy the subject or message manually.';}
  });
  const attachment=el('div',null,'permit-draft-attachment');
- draft.refreshAttachment=()=>{attachment.replaceChildren();if(!draft.attachment)return;const name=el('span','Attached in this tab: '+draft.attachment.name);const remove=el('button','Remove PDF');remove.type='button';remove.addEventListener('click',()=>{delete draft.attachment;draft.refreshAttachment();});const copyPdf=el('button','Download attached PDF');copyPdf.type='button';copyPdf.addEventListener('click',()=>{const old=URL.createObjectURL(draft.attachment.blob);const link=el('a');link.href=old;link.download=draft.attachment.name;attachment.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(old),30000);});attachment.append(name,copyPdf,remove);};draft.refreshAttachment();
+ draft.refreshAttachment=()=>{attachment.replaceChildren();if(!draft.attachment)return;const latest=designFiles.get(p.project||p.title);const older=!!latest&&draft.attachment.version<latest.version;const name=el('span','Attached in this tab: '+draft.attachment.name+(older?' · A newer PDF is available in Design & PDF.':''));const remove=el('button','Remove PDF');remove.type='button';remove.addEventListener('click',()=>{delete draft.attachment;draft.refreshAttachment();});const copyPdf=el('button','Download attached PDF');copyPdf.type='button';copyPdf.addEventListener('click',()=>{const old=URL.createObjectURL(draft.attachment.blob);const link=el('a');link.href=old;link.download=draft.attachment.name;attachment.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(old),30000);});attachment.append(name,copyPdf,remove);};draft.refreshAttachment();
  const buttons=el('div',null,'permit-compose-actions');buttons.append(action,copy);d.append(attachment,buttons,feedback);box.append(d);
 }
 
@@ -161,7 +161,8 @@ function renderTemplatePDF(host,p){
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(active||token!==currentToken())return;
   const at=++revision;
-  const data={project:name.value,line1:line1.value,line2:line2.value,color:color.value};
+  const version=(designFiles.get(key)?.version||0)+1;
+  const data={project:name.value,line1:line1.value,line2:line2.value,color:color.value,version};
   result.replaceChildren();active=true;button.disabled=true;msg.textContent='Generating PDF…';
   try {
    if(!window.AwlPermitDesign||!window.PDFLib||!window.fontkit)throw Error('PDF tools are unavailable. Refresh to retry.');
@@ -171,8 +172,9 @@ function renderTemplatePDF(host,p){
    if(at!==revision||token!==currentToken()||!host.isConnected)return;
    const old=designFiles.get(key);if(old)URL.revokeObjectURL(old.url);
    const blob=new Blob([bytes],{type:'application/pdf'});
-   const file={blob,url:URL.createObjectURL(blob),name:(data.project.trim().replace(/[^a-z0-9.-]+/gi,'-').replace(/^-+|-+$/g,'')||'Project')+'-monument-design-A.pdf'};
+   const file={blob,version,url:URL.createObjectURL(blob),name:(data.project.trim().replace(/[^a-z0-9.-]+/gi,'-').replace(/^-+|-+$/g,'')||'Project')+'-monument-design-A-v'+version+'.pdf'};
    designFiles.set(key,file);
+   for(const s of p.sites||[])permitDrafts.get(permitDraftKey(p,s))?.refreshAttachment?.();
    const open=el('a','Preview PDF');open.href=file.url;open.target='_blank';open.rel='noopener noreferrer';
    const save=el('a','Download PDF');save.href=file.url;save.download=file.name;
    result.append(open,save);
@@ -181,12 +183,16 @@ function renderTemplatePDF(host,p){
     for(const [i,s] of p.sites.entries()){const o=el('option',s.authority+' · '+s.name);o.value=String(i);sel.append(o);}
     l.append(sel);result.append(l);
     const attach=el('button','Attach to draft');attach.type='button';
+    const selection=()=>p.sites[Number(sel.value)]||p.sites[0];
+    const syncAttach=()=>{const current=permitDrafts.get(permitDraftKey(p,selection()))?.attachment;
+      attach.textContent=current?.version===file.version?'PDF attached':current?'Replace attachment':'Attach to draft';attach.disabled=current?.version===file.version;};
+    sel.addEventListener('change',syncAttach);syncAttach();
     attach.addEventListener('click',()=>{
       if(token!==currentToken()||at!==revision)return;
-      const s=p.sites[Number(sel.value)]||p.sites[0], draft=permitDrafts.get(permitDraftKey(p,s));
+      const s=selection(), draft=permitDrafts.get(permitDraftKey(p,s));
       if(!draft)return;
-      draft.attachment={name:file.name,blob:file.blob};
-      draft.refreshAttachment?.();
+      draft.attachment={name:file.name,blob:file.blob,version:file.version};
+      draft.refreshAttachment?.();syncAttach();
       msg.textContent='Attached to the '+s.authority+' draft in this tab. Nothing was sent.';
     });result.append(attach);
    }
