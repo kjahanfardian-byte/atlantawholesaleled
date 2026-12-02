@@ -112,9 +112,133 @@ function renderPermitComposer(box,p,s){
  const buttons=el('div',null,'permit-compose-actions');buttons.append(action,copy);d.append(buttons,feedback);box.append(d);
 }
 
-function render(p) {
-  const top=el('section',null,'card');top.append(el('h2',p.title),el('span',p.stage,'pill'),el('p','Deposit paid: '+p.deposit),el('p','Project stage is separate from each permit’s status.','muted'));projects.append(top);
-  const section=el('section');section.append(el('h3','Sites and permit applications'));
+
+const localPermitFiles=new Map();
+const getFileName=path=>String(path||'').split('/').pop();
+const acceptedPermitFile=f=>/\.(png|jpe?g|webp|gif|pdf)$/i.test(f.name)&&f.size<=20*1024*1024&&/^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(f.type);
+function clearPermitFiles(){
+ for(const a of localPermitFiles.values())for(const f of a.values())URL.revokeObjectURL(f.url);
+ localPermitFiles.clear();
+}
+function renderDesign(p,host){
+ host.append(el('h3','Design & files'),el('p','Preview the job’s design images and supporting PDFs. The Notion export only included file names. Select the originals to preview them in this tab.','muted'));
+ const key=p.project||p.title;
+ if(!localPermitFiles.has(key))localPermitFiles.set(key,new Map());
+ const files=localPermitFiles.get(key);
+ const refs=p.refs||[];
+ const known=refs.map(r=>getFileName(r.path));
+ const label=el('label',null,'permit-file-label');label.append(el('span','Choose files to preview'));
+ const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf';label.append(pick);
+ const note=el('p','Nothing is uploaded or saved. Previews clear on refresh or sign-out.','muted');
+ const info=el('p',null,'muted');info.setAttribute('role','status');
+ const gallery=el('div',null,'permit-gallery');
+ function show(){
+  gallery.replaceChildren();
+  for(const r of refs){
+   const title=r.label||getFileName(r.path);const name=getFileName(r.path);
+   const item=el('article',null,'card');item.append(el('strong',title));
+   if(title!==name)item.append(el('div',name,'muted'));
+   const f=files.get(name);
+   if(!f){item.append(el('p','Original file not attached','muted'));gallery.append(item);continue;}
+   if(f.type.startsWith('image/')){
+    const img=el('img');img.alt=title;img.loading='lazy';img.decoding='async';img.src=f.url;item.append(img);
+   }
+   const link=el('a',f.type==='application/pdf'?'Download PDF':'Download original');link.href=f.url;link.download=name;item.append(link);
+   gallery.append(item);
+  }
+  if(!refs.length)gallery.append(el('p','No file references in this import.','muted'));
+ }
+ pick.addEventListener('change',()=>{
+  let added=0,skipped=0;
+  for(const f of pick.files||[]){
+   if(!acceptedPermitFile(f)||known.filter(n=>n===f.name).length!==1){skipped++;continue;}
+   if(files.has(f.name))URL.revokeObjectURL(files.get(f.name).url);
+   files.set(f.name,{url:URL.createObjectURL(f),type:f.type});added++;
+  }
+  pick.value='';show();
+  info.textContent=added+' matched for preview.'+(skipped?' '+skipped+' skipped. Files must match an original filename and be JPG, PNG, WebP, GIF or PDF, 20 MB or less.':'');
+ });
+ host.append(label,note,info,gallery);
+ const generator=el('section',null,'card');generator.append(el('h3','Generate design'),el('p','The monument-sign template was verified separately. On-site PDF generation and the day/night storefront templates are not connected yet.','muted'));host.append(generator);
+}
+function renderWorkspace(list){
+ const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));
+ const select=el('select');for(const [i,p] of list.entries()){const opt=el('option',p.title);opt.value=String(i);select.append(opt);}select.value='0';
+ const job=el('div');picker.append(select);projects.append(picker,job);
+ const show=()=>{job.replaceChildren();render(list[Number(select.value)]||list[0],job);};
+ select.addEventListener('change',show);show();
+}
+
+
+const taskApi='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-permit-tasks';
+const taskCeil=(v)=>Math.max(0,Math.floor(v));
+function permitTaskDuration(start,end){
+ if(!start||!end)return 'Duration unknown';
+ const delta=Date.parse(end)-Date.parse(start);
+ if(!Number.isFinite(delta)||delta<0)return 'Duration unknown';
+ const sec=taskCeil(delta/1000), min=taskCeil(sec/60),hour=taskCeil(min/60),day=taskCeil(hour/24);
+ return day?day+'d '+hour%24+'h '+min%60+'m':hour?hour+'h '+min%60+'m':min?min+'m '+sec%60+'s':sec+'s';
+}
+function permitTaskTime(value){if(!value)return 'Unknown';const d=new Date(value);return Number.isNaN(d.getTime())?'Unknown':new Intl.DateTimeFormat('en-US',{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}).format(d);}
+const permitTimers=new Set();
+setInterval(()=>{for(const item of permitTimers){if(!item.node.isConnected){permitTimers.delete(item);continue;}item.node.textContent='Open · '+permitTaskDuration(item.start,new Date(Date.now()+item.offset).toISOString());}},1000);
+function renderChecklist(host,p){
+ const checklist=cardDetails('Checklist');checklist.open=true;
+ const list=el('ul',null,'permit-tasks');const notice=el('p',null,'muted');notice.setAttribute('role','status');
+ const form=el('form',null,'permit-task-add');const label=el('label','New task');const title=el('input');title.required=true;title.maxLength=180;label.append(title);
+ const add=el('button','Add task');add.type='submit';add.disabled=true;form.append(label,add);checklist.append(list,notice,form);host.append(checklist);
+ const token=currentToken();let current=[],writable=false,busy=false,attempt=null,offset=0;
+ const fallback=(p.check||[]).map((t,i)=>({task_id:'legacy-'+i,label:t.label,created_at:null,completed_at:null,done:!!t.done}));
+ function show(tasks){
+  for(const i of permitTimers)if(list.contains(i.node))permitTimers.delete(i);
+  list.replaceChildren();
+  for(const t of tasks){
+   const li=el('li');const text=el('span',t.label);
+   const box=el('input');box.type='checkbox';box.checked=t.done===true;box.disabled=t.done||busy||!writable;box.setAttribute('aria-label','Complete '+t.label);
+   box.addEventListener('change',()=>{if(box.checked&&!t.done)act('complete',t.task_id);});
+   const heading=el('div',null,'permit-task-name');heading.append(box,text);
+   const summary=el('p','Created: '+permitTaskTime(t.created_at)+' · '+(t.done?'Completed: '+permitTaskTime(t.completed_at):'Not completed'),'muted');
+   const duration=el('strong',t.done?'Finished · '+permitTaskDuration(t.created_at,t.completed_at):'Open · '+permitTaskDuration(t.created_at,new Date(Date.now()+offset).toISOString()));
+   if(!t.done&&t.created_at)permitTimers.add({node:duration,start:t.created_at,offset});
+   li.append(heading,summary,duration);list.append(li);
+  }
+  if(!tasks.length)list.append(el('li','No checklist tasks yet.','muted'));
+  add.disabled=busy||!writable;
+ }
+ async function act(action,id,label){
+  if(busy||(!writable&&action!=='list')||token!==currentToken())return;
+  busy=true;show(current);notice.textContent=action==='list'?'Loading task history…':'Saving…';
+  try{
+   const r=await fetch(taskApi,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({token,project:p.project,action,id,label})});
+   if(token!==currentToken()||!checklist.isConnected)return;
+   if(!r.ok)throw Error('Unavailable');
+   const d=await r.json();if(token!==currentToken()||!checklist.isConnected)return;
+   if(!Array.isArray(d.tasks))throw Error('Unavailable');
+   const wall=Date.parse(d.now);offset=Number.isFinite(wall)?wall-Date.now():0;
+   current=d.tasks;writable=true;
+   if(action==='add'){title.value='';attempt=null;}
+   notice.textContent=action==='complete'?'Completion recorded.':action==='add'?'Task added.':'';
+  }catch{
+   if(token!==currentToken()||!checklist.isConnected)return;
+   notice.textContent=action==='list'?'Task history unavailable. Imported checklist shown.':'Save not confirmed. Refresh or try again; the same action won’t create a duplicate.';
+  }finally{busy=false;if(token===currentToken()&&checklist.isConnected)show(current);}
+ }
+ form.addEventListener('submit',e=>{e.preventDefault();const name=title.value.trim();if(!name||busy||!writable)return;if(!attempt||attempt.name!==name)attempt={name,id:crypto.randomUUID()};act('add',attempt.id,name);});
+ current=fallback;show(current);if(p.project&&token)act('list');
+}
+
+function render(p,job) {
+  const nav=el('div',null,'permit-job-nav');nav.setAttribute('aria-label','Job sections');
+  const sections={};const buttons={};
+  const change=key=>{for(const k of Object.keys(sections)){sections[k].hidden=k!==key;buttons[k].setAttribute('aria-pressed',String(k===key));}};
+  for(const [key,title] of [['overview','Overview'],['outreach','Outreach'],['design','Design & files'],['activity','Activity']]){
+   const button=el('button',title);button.type='button';button.addEventListener('click',()=>change(key));buttons[key]=button;nav.append(button);
+   sections[key]=el('section',null,'permit-job-panel');sections[key].setAttribute('aria-label',title);
+  }
+  job.append(nav,...Object.values(sections));change('overview');
+
+  const top=el('section',null,'card');top.append(el('h2',p.title),el('span',p.stage,'pill'),el('p','Deposit paid: '+p.deposit),el('p','Project stage is separate from each permit’s status.','muted'));sections.overview.append(top);
+  const section=el('section');section.append(el('h3','Permit offices and email drafts'),el('p','Use the official forms and portal links to verify the office and recipient before drafting. Automatic contact lookup is not connected.','muted'));
   const grid=el('div',null,'grid');section.append(grid);
   for(const s of p.sites){
     const box=el('article',null,'card');box.append(el('h3',s.name),el('p',s.address),el('p',s.authority,'muted'));
@@ -123,28 +247,24 @@ function render(p) {
     if(s.contact)box.append(el('p','Permit contact: '+s.contact));
     addLink(box,s.form,s.formUrl);addLink(box,s.portal,s.portalUrl);renderPermitComposer(box,p,s);grid.append(box);
   }
-  projects.append(section);
+  sections.outreach.append(section);
   const activity=cardDetails('Activity · '+p.events.length);activity.open=true;
   const list=el('ol');for(const event of [...p.events].reverse()) {
     const entry=el('li');const date=el('time',formatDate(event.date));date.dateTime=event.date;
     entry.append(date,event.applicationIds.length?el('small',' · '+event.applicationIds.join(' / ')):el('small',' · Project'),el('p',event.sourceText));list.append(entry);
   }
-  activity.append(list,el('p','From the Notion job page. Separate discussion comments were not included.','muted'));projects.append(activity);
-  const checklist=cardDetails('Checklist · '+p.check.length);const tasks=el('ul');
-  for(const c of p.check)tasks.append(el('li',c.label+' · '+(c.done?'Done':'Open')));
-  checklist.append(tasks);projects.append(checklist);
+  activity.append(list,el('p','From the Notion job page. Separate discussion comments were not included.','muted'));sections.activity.append(activity);
+  renderChecklist(sections.overview,p);
   const fields=cardDetails('Job fields · '+p.rows.length);const fieldGrid=el('div',null,'fields');
   for(const f of p.rows){const row=el('div',null,'field');row.append(el('strong',f.category),el('p','Complete: '+(f.complete||'Not provided')),el('p','Pending: '+(f.pending||'Not provided'),'muted'));fieldGrid.append(row);}
-  fields.append(fieldGrid);projects.append(fields);
-  const files=cardDetails('Document references · '+p.refs.length);const refs=el('ul');
-  for(const f of p.refs){const li=el('li',f.label);if(f.label!==f.path.split('/').pop())li.append(el('small',' · '+f.path.split('/').pop()));refs.append(li);}
-  files.append(el('p','Files are listed from the export. The actual PDFs and images were not uploaded.','muted'),refs);projects.append(files);
+  fields.append(fieldGrid);sections.overview.append(fields);
+  renderDesign(p,sections.design);
 }
 function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token;}catch{return null;}}
 let request=0;
 async function load(){
   const i=++request;projects.replaceChildren();retry.hidden=true;statusEl.hidden=false;
-  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
+  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();clearPermitFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
   statusEl.textContent='Checking staff access…';
   try{
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store'});
@@ -154,7 +274,7 @@ async function load(){
     const data=await r.json();if(i!==request||currentToken()!==token)return;
     if(!Array.isArray(data.projects))throw Error('Unavailable');
     if(!data.projects.length){statusEl.textContent='No permit projects imported yet.';return;}
-    for(const p of data.projects)render(p);statusEl.hidden=true;
+    renderWorkspace(data.projects);statusEl.hidden=true;
   }catch{if(i!==request)return;projects.replaceChildren();statusEl.textContent='The permit workspace couldn’t load.';retry.hidden=false;}
 }
 retry.addEventListener('click',load);window.addEventListener('storage',e=>{if(e.key==='awl_session'||e.key===null)load();});window.addEventListener('pageshow',e=>{if(e.persisted)load();});load();
