@@ -32,9 +32,9 @@ Deno.serve(async (req:Request)=>{
  if(typeof project!=="string"||!/^[a-f0-9]{32}$/.test(project))return reply({error:"Invalid project"},400);
  const table="awl_permit_tasks";
  const byProject=table+"?project_id=eq."+project;
- const p=await read("awl_permit_imports?select=payload&source_id=eq."+project);
- if(p.length!==1)return reply({error:"Project not found"},404);
- const legacy=Array.isArray(p[0].payload.check)?p[0].payload.check:[];
+ const projectRows=await read("awl_permit_imports?select=payload&source_id=eq."+project);
+ if(projectRows.length!==1)return reply({error:"Project not found"},404);
+ const legacy=Array.isArray(projectRows[0].payload.check)?projectRows[0].payload.check:[];
  const listed=async()=>{
    const saved=await read(byProject+"&select=task_id,label,created_at,completed_at&order=created_at.asc.nullsfirst,task_id.asc&limit=500");
    const byId=new Map(saved.map((t:any)=>[t.task_id,t]));
