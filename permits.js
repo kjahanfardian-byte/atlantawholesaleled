@@ -16,6 +16,7 @@ function cardDetails(title) {
 const formatDate=s=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);return m?new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(s+'T00:00:00Z')):s;};
 
 const permitDrafts=new Map();
+const permitOfficeDrafts=new Map();
 let permitDraftToken=null;
 function permitTemplate(kind,p,s){
  const addr=s.address||'[SITE ADDRESS]', name=s.name||'[BUSINESS NAME]', office=s.authority||'[PERMIT OFFICE]';
@@ -307,12 +308,37 @@ function renderDesign(p,host){
  };
 }
 function renderWorkspace(list){
- const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));
- const select=el('select');for(const [i,p] of list.entries()){const opt=el('option',p.title);opt.value=String(i);select.append(opt);}select.value='0';
- const job=el('div');picker.append(select);projects.append(picker,job);
- const show=()=>{job.replaceChildren();render(list[Number(select.value)]||list[0],job);};
- select.addEventListener('change',show);show();
+ const counts=new Map();
+ const normalize=s=>String(s||'').trim().toLocaleLowerCase();
+ for(const p of list){const k=normalize(p.title);counts.set(k,(counts.get(k)||0)+1);}
+ const searchLabel=el('label',null,'permit-project-pick');const search=el('input');search.type='search';search.maxLength=120;search.placeholder='Project or address';
+ searchLabel.append(el('span','Find a project'),search);
+ const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));const select=el('select');picker.append(select);
+ const job=el('div');projects.append(searchLabel,picker,job);
+ const options=list.map((p,i)=>{
+  const address=(p.sites||[]).find(s=>s.address)?.address||'';
+  const ref=p.project?String(p.project).slice(-8):String(i+1);
+  const duplicate=counts.get(normalize(p.title))>1;
+  return {p,i,text:p.title+(duplicate?' · '+(address?address+' · ':'')+'Ref '+ref:''),key:normalize([p.title,address,ref].join(' '))};
+ });
+ function show(){
+  job.replaceChildren();
+  if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}
+  const p=select.value!==''?list[Number(select.value)]:null;
+  if(p)render(p,job);
+  else job.append(el('p','No matching projects. Try a shorter search.','muted'));
+ }
+ function filter(){
+  const prior=select.value,q=normalize(search.value);select.replaceChildren();
+  const matched=options.filter(o=>!q||o.key.includes(q));
+  for(const o of matched){const opt=el('option',o.text);opt.value=String(o.i);select.append(opt);}
+  select.disabled=!matched.length;
+  select.value=matched.some(o=>String(o.i)===prior)?prior:matched.length?String(matched[0].i):'';
+  show();
+ }
+ search.addEventListener('input',filter);select.addEventListener('change',show);filter();
 }
+
 
 
 const taskApi='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-permit-tasks';
@@ -373,12 +399,15 @@ function renderChecklist(host,p){
 }
 
 let permitResizeCleanup=null;
-function render(p,job) {
+function render(source,job,initialPanel='overview') {
+  const token=currentToken();
+  const temporary=permitOfficeDrafts.get(source.project)||[];
+  const p={...source,sites:[...(source.sites||[]),...temporary]};
   const wide=window.matchMedia('(min-width:1100px)');
   const nav=el('div',null,'permit-job-nav');nav.setAttribute('aria-label','Job sections');
   const desk=el('div',null,'permit-workbench');
-  const sections={},buttons={};const open={outreach:false,design:false};
-  let center='overview',mobile='overview';
+  const sections={},buttons={};const open={outreach:initialPanel==='outreach',design:false};
+  let center='overview',mobile=initialPanel;
   const order=[['outreach','← Outreach'],['overview','Overview'],['activity','Activity'],['design','Design & PDF →']];
   for(const [key,title] of order){
    const button=el('button',title);button.type='button';buttons[key]=button;nav.append(button);
@@ -409,6 +438,30 @@ function render(p,job) {
     if(s.contact)box.append(el('p','Permit contact: '+s.contact));
     addLink(box,s.form,s.formUrl);addLink(box,s.portal,s.portalUrl);renderPermitComposer(box,p,s);grid.append(box);
   }
+  if(!p.sites.length)grid.append(el('p','No office is listed for this project yet. Add one to start an email draft or attach a PDF.','muted'));
+  if(source.project&&token&&temporary.length<10){
+    const form=el('form',null,'permit-composer');form.append(el('h4','Add a permit office for this tab'),el('p','This office and its draft stay in this tab. Nothing is saved to the project or sent.','muted'));
+    const field=(title,limit,type='text',required=false)=>{const label=el('label',null,'permit-compose-field');const input=el('input');input.type=type;input.required=required;input.maxLength=limit;label.append(el('span',title),input);form.append(label);return input;};
+    const office=field('Office name',120,'text',true),location=field('Project site address',240,'text',true),email=field('Office email (optional)',254,'email'),official=field('Official source link (optional)',500,'url');
+    const button=el('button','Add office');button.type='submit';const state=el('p',null,'muted');state.setAttribute('role','status');form.append(button,state);
+    form.addEventListener('submit',e=>{
+      e.preventDefault();
+      if(!form.isConnected||currentToken()!==token)return;
+      const name=office.value.trim(),address=location.value.trim(),contact=email.value.trim();let portalUrl='';
+      if(!name||!address||name.length>120||address.length>240||contact.length>254||official.value.length>500){state.textContent='Enter the office name and site address.';return;}
+      if(contact&&!email.validity.valid){state.textContent='Enter a valid office email or leave it blank.';return;}
+      if(official.value.trim()){try{const u=new URL(official.value.trim());if(u.protocol!=='https:'||u.username||u.password)throw Error('invalid');portalUrl=u.href;}catch{state.textContent='Use an HTTPS link to the official source.';return;}}
+      const offices=permitOfficeDrafts.get(source.project)||[];
+      if(offices.length>=10)return;
+      const item={officeTaskId:crypto.randomUUID(),authority:name,name,address,contact,applicationIds:[],portal:portalUrl?'Official source':'',portalUrl};
+      permitOfficeDrafts.set(source.project,[...offices,item]);
+      job.replaceChildren();
+      render(source,job,'outreach');
+      const composer=job.querySelectorAll('.permit-composer').item(p.sites.length);
+      if(composer)composer.open=true;
+    });
+    section.append(form);
+  }
   sections.outreach.append(section);
   const activity=cardDetails('Activity · '+p.events.length);activity.open=true;
   const list=el('ol');for(const event of [...p.events].reverse()) {
@@ -426,7 +479,7 @@ function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session'
 let request=0;
 async function load(){
   const i=++request;if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}projects.replaceChildren();retry.hidden=true;statusEl.hidden=false;
-  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();clearPermitFiles();clearArchiveFiles();clearDesignFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
+  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();permitOfficeDrafts.clear();clearPermitFiles();clearArchiveFiles();clearDesignFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
   statusEl.textContent='Checking staff access…';
   try{
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store'});
