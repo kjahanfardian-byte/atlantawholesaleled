@@ -138,7 +138,25 @@ async function archiveRequest(project,token,action,name){
 
 
 const designFiles=new Map();
-function permitDraftKey(p,s){return JSON.stringify([p.project||p.title,s.name,s.address]);}
+// Prefer a stored office-task ID; older imports lack one.
+const permitTransientKeys=new WeakMap();
+let permitTransientSequence=0;
+function permitTransientKey(row){
+ if(!permitTransientKeys.has(row))permitTransientKeys.set(row,++permitTransientSequence);
+ return permitTransientKeys.get(row);
+}
+function permitOfficeIdentity(s){
+ const id=s.officeTaskId??s.office_task_id??s.id;
+ if((typeof id==='string'&&id.trim())||(typeof id==='number'&&Number.isSafeInteger(id)))return JSON.stringify(['id',String(id)]);
+ return JSON.stringify(['legacy',s.authority||'',s.name||'',s.address||'',[...(s.applicationIds||[])].map(String).sort()]);
+}
+function permitDraftKey(p,s){
+ const project=p.project?['saved',p.project]:['tab',permitTransientKey(p)];
+ const office=permitOfficeIdentity(s);
+ // Ambiguous imported rows must not share a recipient or PDF.
+ const duplicate=(p.sites||[]).filter(row=>permitOfficeIdentity(row)===office).length>1;
+ return JSON.stringify([project,office,duplicate?permitTransientKey(s):null]);
+}
 function clearDesignFiles(){for(const file of designFiles.values())URL.revokeObjectURL(file.url);designFiles.clear();}
 function renderTemplatePDF(host,p){
  const token=currentToken(),key=p.project||p.title;
@@ -180,17 +198,18 @@ function renderTemplatePDF(host,p){
    result.append(open,save);
    if(p.sites?.length){
     const l=el('label','Permit office');const sel=el('select');
-    for(const [i,s] of p.sites.entries()){const o=el('option',s.authority+' · '+s.name);o.value=String(i);sel.append(o);}
+    const officeChoices=new Map();
+    for(const s of p.sites){const officeKey=permitDraftKey(p,s);const o=el('option',s.authority+' · '+s.name+(s.applicationIds?.length?' · '+s.applicationIds.join(' / '):''));o.value=officeKey;officeChoices.set(officeKey,s);sel.append(o);}
     l.append(sel);result.append(l);
     const attach=el('button','Attach to draft');attach.type='button';
-    const selection=()=>p.sites[Number(sel.value)]||p.sites[0];
-    const syncAttach=()=>{const current=permitDrafts.get(permitDraftKey(p,selection()))?.attachment;
-      attach.textContent=current?.version===file.version?'PDF attached':current?'Replace attachment':'Attach to draft';attach.disabled=current?.version===file.version;};
+    const selectedDraft=()=>officeChoices.has(sel.value)?permitDrafts.get(sel.value):undefined;
+    const syncAttach=()=>{const draft=selectedDraft();const current=draft?.attachment;
+      attach.textContent=current?.version===file.version?'PDF attached':current?'Replace attachment':'Attach to draft';attach.disabled=!draft||current?.version===file.version;};
     sel.addEventListener('change',syncAttach);syncAttach();
     attach.addEventListener('click',()=>{
-      if(token!==currentToken()||at!==revision)return;
-      const s=selection(), draft=permitDrafts.get(permitDraftKey(p,s));
-      if(!draft)return;
+      if(token!==currentToken()||at!==revision||!host.isConnected)return;
+      const s=officeChoices.get(sel.value), draft=selectedDraft();
+      if(!s||!draft||permitDraftKey(p,s)!==sel.value)return;
       draft.attachment={name:file.name,blob:file.blob,version:file.version};
       draft.refreshAttachment?.();syncAttach();
       msg.textContent='Attached to the '+s.authority+' draft in this tab. Nothing was sent.';
