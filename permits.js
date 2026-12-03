@@ -80,7 +80,7 @@ Thank you,
  return {subject:'',body:''};
 }
 function renderPermitComposer(box,p,s){
- const key=JSON.stringify([p.project||p.title,s.name,s.address]);
+ const key=permitDraftKey(p,s);
  let draft=permitDrafts.get(key);
  if(!draft){draft={kind:'jurisdiction',to:s.contact||'',cc:'',...permitTemplate('jurisdiction',p,s),edited:false};permitDrafts.set(key,draft);}
  const d=el('details',null,'permit-composer');d.append(el('summary','Compose email'));
@@ -107,9 +107,11 @@ function renderPermitComposer(box,p,s){
  });
  copy.addEventListener('click',async()=>{
   const tmp=['To: '+to.value,...(cc.value?['CC: '+cc.value]:[]),'Subject: '+subject.value,'',body.value].join('\n');
-  try{await navigator.clipboard.writeText(tmp);feedback.textContent='Draft copied. Nothing was sent.';}catch{feedback.textContent='Clipboard unavailable. Select and copy the subject or message manually.';}
+  try{await navigator.clipboard.writeText(tmp);feedback.textContent=draft.attachment?'Draft text copied. Download and attach the PDF separately when sending.':'Draft copied. Nothing was sent.';}catch{feedback.textContent='Clipboard unavailable. Select and copy the subject or message manually.';}
  });
- const buttons=el('div',null,'permit-compose-actions');buttons.append(action,copy);d.append(buttons,feedback);box.append(d);
+ const attachment=el('div',null,'permit-draft-attachment');
+ draft.refreshAttachment=()=>{attachment.replaceChildren();if(!draft.attachment)return;const latest=designFiles.get(p.project||p.title);const older=!!latest&&draft.attachment.version<latest.version;const name=el('span','Attached in this tab: '+draft.attachment.name+(older?' · A newer PDF is available in Design & PDF.':''));const remove=el('button','Remove PDF');remove.type='button';remove.addEventListener('click',()=>{delete draft.attachment;draft.refreshAttachment();});const copyPdf=el('button','Download attached PDF');copyPdf.type='button';copyPdf.addEventListener('click',()=>{const old=URL.createObjectURL(draft.attachment.blob);const link=el('a');link.href=old;link.download=draft.attachment.name;attachment.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(old),30000);});attachment.append(name,copyPdf,remove);};draft.refreshAttachment();
+ const buttons=el('div',null,'permit-compose-actions');buttons.append(action,copy);d.append(attachment,buttons,feedback);box.append(d);
 }
 
 
@@ -132,6 +134,72 @@ async function archiveRequest(project,token,action,name){
  const r=await fetch(archiveApi,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({project,token,action,name})});
  if(!r.ok||token!==currentToken())throw Error('Original unavailable');
  return r;
+}
+
+
+const designFiles=new Map();
+function permitDraftKey(p,s){return JSON.stringify([p.project||p.title,s.name,s.address]);}
+function clearDesignFiles(){for(const file of designFiles.values())URL.revokeObjectURL(file.url);designFiles.clear();}
+function renderTemplatePDF(host,p){
+ const token=currentToken(),key=p.project||p.title;
+ const form=el('form',null,'permit-pdf-form');
+ const msg=el('p',null,'muted');msg.setAttribute('role','status');
+ const field=(label,init,max,type='text')=>{
+  const wrap=el('label',label),input=el('input');input.type=type;input.value=init;input.maxLength=max;input.required=true;wrap.append(input);form.append(wrap);return input;
+ };
+ host.append(el('h3','Monument sign PDF'),el('p','Design A · editable layout concept with a placeholder emblem. Not a permit drawing.','muted'));
+ const name=field('Project name',String(p.title||'').slice(0,58),58);
+ const line1=field('Sign text, line 1','',52);
+ const line2=field('Sign text, line 2','',52);
+ const color=field('Sign face color','#fecc03',7,'color');
+ const button=el('button','Generate PDF');button.type='submit';form.append(button);
+ const result=el('div',null,'permit-pdf-result');
+ host.append(form,msg,result);
+ let revision=0, active=false;
+ function invalidate(){revision++;result.replaceChildren();msg.textContent='Generate a new PDF to apply changes.';}
+ form.addEventListener('input',invalidate);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(active||token!==currentToken())return;
+  const at=++revision;
+  const version=(designFiles.get(key)?.version||0)+1;
+  const data={project:name.value,line1:line1.value,line2:line2.value,color:color.value,version};
+  result.replaceChildren();active=true;button.disabled=true;msg.textContent='Generating PDF…';
+  try {
+   if(!window.AwlPermitDesign||!window.PDFLib||!window.fontkit)throw Error('PDF tools are unavailable. Refresh to retry.');
+   const r=await fetch('/permit-assets/fonts.json');
+   if(!r.ok)throw Error('Template fonts are unavailable.');
+   const bytes=await window.AwlPermitDesign.generate(data,{PDFLib:window.PDFLib,fontkit:window.fontkit},await r.json());
+   if(at!==revision||token!==currentToken()||!host.isConnected)return;
+   const old=designFiles.get(key);if(old)URL.revokeObjectURL(old.url);
+   const blob=new Blob([bytes],{type:'application/pdf'});
+   const file={blob,version,url:URL.createObjectURL(blob),name:(data.project.trim().replace(/[^a-z0-9.-]+/gi,'-').replace(/^-+|-+$/g,'')||'Project')+'-monument-design-A-v'+version+'.pdf'};
+   designFiles.set(key,file);
+   for(const s of p.sites||[])permitDrafts.get(permitDraftKey(p,s))?.refreshAttachment?.();
+   const open=el('a','Preview PDF');open.href=file.url;open.target='_blank';open.rel='noopener noreferrer';
+   const save=el('a','Download PDF');save.href=file.url;save.download=file.name;
+   result.append(open,save);
+   if(p.sites?.length){
+    const l=el('label','Permit office');const sel=el('select');
+    for(const [i,s] of p.sites.entries()){const o=el('option',s.authority+' · '+s.name);o.value=String(i);sel.append(o);}
+    l.append(sel);result.append(l);
+    const attach=el('button','Attach to draft');attach.type='button';
+    const selection=()=>p.sites[Number(sel.value)]||p.sites[0];
+    const syncAttach=()=>{const current=permitDrafts.get(permitDraftKey(p,selection()))?.attachment;
+      attach.textContent=current?.version===file.version?'PDF attached':current?'Replace attachment':'Attach to draft';attach.disabled=current?.version===file.version;};
+    sel.addEventListener('change',syncAttach);syncAttach();
+    attach.addEventListener('click',()=>{
+      if(token!==currentToken()||at!==revision)return;
+      const s=selection(), draft=permitDrafts.get(permitDraftKey(p,s));
+      if(!draft)return;
+      draft.attachment={name:file.name,blob:file.blob,version:file.version};
+      draft.refreshAttachment?.();syncAttach();
+      msg.textContent='Attached to the '+s.authority+' draft in this tab. Nothing was sent.';
+    });result.append(attach);
+   }
+   msg.textContent='PDF ready. Preview before attaching.';
+  }catch(error){if(at===revision&&token===currentToken())msg.textContent=error instanceof Error?error.message:'Could not generate the PDF.';}
+  finally{active=false;button.disabled=false;}
+ });
 }
 
 function renderDesign(p,host){
@@ -207,8 +275,7 @@ function renderDesign(p,host){
   pick.value='';show();
   info.textContent=added+' matched for preview.'+(skipped?' '+skipped+' skipped. Files must match an original filename and be JPG, PNG, WebP, GIF or PDF, 20 MB or less.':'');
  });
- host.append(label,note,info,gallery);
- const generator=el('section',null,'card');generator.append(el('h3','Generate design'),el('p','The monument-sign template was verified separately. On-site PDF generation and the day/night storefront templates are not connected yet.','muted'));host.append(generator);
+ const generator=el('section',null,'card');renderTemplatePDF(generator,p);host.append(generator,label,note,info,gallery);
  host.activate=async()=>{
   if(loadStarted||!p.project||!token)return;loadStarted=true;
   try{
@@ -286,16 +353,33 @@ function renderChecklist(host,p){
  current=fallback;show(current);if(p.project&&token)act('list');
 }
 
+let permitResizeCleanup=null;
 function render(p,job) {
+  const wide=window.matchMedia('(min-width:1100px)');
   const nav=el('div',null,'permit-job-nav');nav.setAttribute('aria-label','Job sections');
-  const sections={};const buttons={};
-  const change=key=>{for(const k of Object.keys(sections)){sections[k].hidden=k!==key;buttons[k].setAttribute('aria-pressed',String(k===key));}sections[key]?.activate?.();};
-  for(const [key,title] of [['overview','Overview'],['outreach','Outreach'],['design','Design & files'],['activity','Activity']]){
-   const button=el('button',title);button.type='button';button.addEventListener('click',()=>change(key));buttons[key]=button;nav.append(button);
-   sections[key]=el('section',null,'permit-job-panel');sections[key].setAttribute('aria-label',title);
+  const desk=el('div',null,'permit-workbench');
+  const sections={},buttons={};const open={outreach:false,design:false};
+  let center='overview',mobile='overview';
+  const order=[['outreach','← Outreach'],['overview','Overview'],['activity','Activity'],['design','Design & PDF →']];
+  for(const [key,title] of order){
+   const button=el('button',title);button.type='button';buttons[key]=button;nav.append(button);
+   sections[key]=el('section',null,'permit-job-panel workbench-'+key);sections[key].setAttribute('aria-label',title.replace(/[←→]/g,'').trim());
+   const id='permit-panel-'+key;sections[key].id=id;button.setAttribute('aria-controls',id);
+   button.addEventListener('click',()=>{if(wide.matches){if(key in open)open[key]=!open[key];else center=key;mobile=key;}else{mobile=mobile===key&&(key in open)?center:key;if(!(key in open))center=key;else open[key]=mobile===key;}draw();});
   }
-  job.append(nav,...Object.values(sections));change('overview');
-
+  const draw=()=>{
+    const left=wide.matches&&open.outreach,right=wide.matches&&open.design;
+    desk.dataset.side=left&&right?'both':left?'left':right?'right':'none';
+    for(const k of Object.keys(sections)){
+     const visible=wide.matches?(k in open?open[k]:k===center):k===mobile;
+     sections[k].hidden=!visible;buttons[k].setAttribute('aria-pressed',String(visible));
+     if(visible)sections[k].activate?.();
+    }
+  };
+  if(permitResizeCleanup)permitResizeCleanup();
+  wide.addEventListener('change',draw);permitResizeCleanup=()=>wide.removeEventListener('change',draw);
+  desk.append(sections.outreach,sections.overview,sections.activity,sections.design);
+  job.append(nav,desk);draw();
   const top=el('section',null,'card');top.append(el('h2',p.title),el('span',p.stage,'pill'),el('p','Deposit paid: '+p.deposit),el('p','Project stage is separate from each permit’s status.','muted'));sections.overview.append(top);
   const section=el('section');section.append(el('h3','Permit offices and email drafts'),el('p','Use the official forms and portal links to verify the office and recipient before drafting. Automatic contact lookup is not connected.','muted'));
   const grid=el('div',null,'grid');section.append(grid);
@@ -322,8 +406,8 @@ function render(p,job) {
 function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token;}catch{return null;}}
 let request=0;
 async function load(){
-  const i=++request;projects.replaceChildren();retry.hidden=true;statusEl.hidden=false;
-  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();clearPermitFiles();clearArchiveFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
+  const i=++request;if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}projects.replaceChildren();retry.hidden=true;statusEl.hidden=false;
+  const token=currentToken();if(token!==permitDraftToken){permitDrafts.clear();clearPermitFiles();clearArchiveFiles();clearDesignFiles();permitDraftToken=token;}if(!token){statusEl.textContent='Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.';return;}
   statusEl.textContent='Checking staff access…';
   try{
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store'});
