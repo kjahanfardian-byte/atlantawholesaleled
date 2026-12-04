@@ -307,6 +307,19 @@ function renderDesign(p,host){
   finally{if(host.isConnected&&token===currentToken()){loaded=true;show();}}
  };
 }
+function permitNewSignMatchKey(value){return String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();}
+function permitNewSignSuggestions(title,list){
+ const key=permitNewSignMatchKey(title);
+ return key?list.filter(p=>permitNewSignMatchKey(p.title)===key):[];
+}
+function permitOfficeSiteAddress(project){
+ return project.origin==='staff-new-sign'&&typeof project.address==='string'?project.address:'';
+}
+async function permitNewSignAttemptKey(token,title,address){
+ const input=new TextEncoder().encode(JSON.stringify(['permit-sign-retry-v1',token,title,address]));
+ const digest=await crypto.subtle.digest('SHA-256',input);
+ return 'permit-new-sign-retry:'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
 function renderWorkspace(list,{canCreate=false,selectedId='',message=''}={}){
  const counts=new Map();
  const normalize=s=>String(s||'').trim().toLocaleLowerCase();
@@ -323,10 +336,33 @@ function renderWorkspace(list,{canCreate=false,selectedId='',message=''}={}){
   const title=field('Project name',120),address=field('Site address',240);
   const submit=el('button','Create project');submit.type='submit';const cancel=el('button','Cancel');cancel.type='button';
   const status=el('p',null,'muted');status.setAttribute('role','status');
-  form.append(submit,cancel,status);
+  const suggestions=el('div',null,'muted');
+  function updateSuggestions(){
+   suggestions.replaceChildren();const matches=permitNewSignSuggestions(title.value,list);
+   if(!matches.length)return;
+   suggestions.append(el('p','Projects with this exact name. Open one below, or create a separate project.'));
+   const found=el('ul');
+   for(const p of matches){
+    const item=el('li'),existing=el('button','Open '+p.title);existing.type='button';
+    const ref=String(p.project||'').slice(-8);
+    const details=p.origin==='staff-new-sign'?(permitOfficeSiteAddress(p)||'Site address not recorded'):'Imported from Notion';
+    existing.setAttribute('aria-label','Open '+p.title+' · '+details+(ref?' · Ref '+ref:''));
+    item.append(existing,el('span',' · '+details+(ref?' · Ref '+ref:'')));
+    existing.addEventListener('click',()=>{
+     projects.replaceChildren();
+     renderWorkspace(list,{canCreate:true,selectedId:p.project,message:'Opened existing project.'});
+     projects.querySelector('select')?.focus();
+    });
+    found.append(item);
+   }
+   suggestions.append(found);
+  }
+  title.addEventListener('input',updateSuggestions);
+  form.append(suggestions,submit,cancel,status);
+  const attempts=new Map();
   const toggle=on=>{form.hidden=!on;launch.setAttribute('aria-expanded',String(on));if(on)title.focus();else launch.focus();};
   launch.addEventListener('click',()=>toggle(form.hidden));
-  cancel.addEventListener('click',()=>{form.reset();status.textContent='';toggle(false);});
+  cancel.addEventListener('click',()=>{form.reset();status.textContent='';updateSuggestions();toggle(false);});
   form.addEventListener('submit',async e=>{
    e.preventDefault();if(submit.disabled)return;
    const token=currentToken(),i=request;
@@ -334,17 +370,30 @@ function renderWorkspace(list,{canCreate=false,selectedId='',message=''}={}){
    if(!title.value.trim()||!address.value.trim()){status.textContent='Enter a project name and site address.';return;}
    title.disabled=address.disabled=submit.disabled=cancel.disabled=launch.disabled=true;status.textContent='Creating project…';
    try{
-    const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,action:'create',title:title.value.trim(),address:address.value.trim()}),cache:'no-store'});
+    const projectTitle=title.value.trim(),siteAddress=address.value.trim();
+    const attemptKey=await permitNewSignAttemptKey(token,projectTitle,siteAddress);
+    if(!form.isConnected||i!==request||currentToken()!==token)return;
+    let requestId=attempts.get(attemptKey);
+    if(!requestId){try{requestId=sessionStorage.getItem(attemptKey);}catch{}}
+    if(!requestId)requestId=crypto.randomUUID();
+    attempts.set(attemptKey,requestId);
+    try{sessionStorage.setItem(attemptKey,requestId);}catch{}
+    const clearAttempt=()=>{attempts.delete(attemptKey);try{sessionStorage.removeItem(attemptKey);}catch{}};
+    const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,action:'create',requestId,title:projectTitle,address:siteAddress}),cache:'no-store'});
     if(!form.isConnected||i!==request||currentToken()!==token)return;
     if(r.status===401||r.status===403){status.textContent='Staff sign-in is required. Sign in again, then reopen Permits.';return;}
     const data=await r.json();
     if(!form.isConnected||i!==request||currentToken()!==token)return;
-    if(!r.ok){status.textContent=(r.status===400||r.status===409)&&typeof data.error==='string'?data.error:'Could not confirm the save. Retry with the same details.';return;}
+    if(!r.ok){
+     if(r.status===400)clearAttempt();
+     status.textContent=(r.status===400||r.status===409)&&typeof data.error==='string'?data.error:'Could not confirm the save. Retry with the same details.';return;
+    }
     if(!/^[a-f0-9]{32}$/.test(data.project?.project||'')||!Array.isArray(data.project.sites)||typeof data.created!=='boolean')throw Error('Invalid save result');
+    clearAttempt();
     const next=[...list.filter(p=>p.project!==data.project.project),data.project];
     if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}
     projects.replaceChildren();
-    renderWorkspace(next,{canCreate:true,selectedId:data.project.project,message:data.created?'Draft sign project created.':'That sign project already exists. Opened the saved project.'});
+    renderWorkspace(next,{canCreate:true,selectedId:data.project.project,message:data.created?'Draft sign project created.':'This submission was already saved. Opened its project.'});
     projects.querySelector('select')?.focus();
    }catch{if(form.isConnected&&i===request&&currentToken()===token)status.textContent='Could not confirm the save. Retry with the same details.';}
    finally{title.disabled=address.disabled=submit.disabled=cancel.disabled=launch.disabled=false;}
@@ -482,6 +531,7 @@ function render(source,job,initialPanel='overview') {
     const form=el('form',null,'permit-composer');form.append(el('h4','Add a permit office for this tab'),el('p','This office and its draft stay in this tab. Nothing is saved to the project or sent.','muted'));
     const field=(title,limit,type='text',required=false)=>{const label=el('label',null,'permit-compose-field');const input=el('input');input.type=type;input.required=required;input.maxLength=limit;label.append(el('span',title),input);form.append(label);return input;};
     const office=field('Office name',120,'text',true),location=field('Project site address',240,'text',true),email=field('Office email (optional)',254,'email'),official=field('Official source link (optional)',500,'url');
+    location.value=permitOfficeSiteAddress(source);
     const button=el('button','Add office');button.type='submit';const state=el('p',null,'muted');state.setAttribute('role','status');form.append(button,state);
     form.addEventListener('submit',e=>{
       e.preventDefault();
