@@ -35,8 +35,10 @@ Deno.serve(async (req:Request)=>{
    };
    const title=clean(input.title,120),address=clean(input.address,240);
    if(!title||title.length>120||!address||address.length>240)return reply({error:"Enter a project name and site address."},400);
-   // Same normalized name and address reserve the same ID, including concurrent requests and later retries.
-   const hash=await crypto.subtle.digest("SHA-256",enc.encode(JSON.stringify(["atlanta-new-sign-v1",title.toLowerCase(),address.toLowerCase()])));
+   const requestId=input.requestId;
+   if(typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId))return reply({error:"Invalid sign project request."},400);
+   // Reserve one ID per submission; two deliberate submissions can share a title and address.
+   const hash=await crypto.subtle.digest("SHA-256",enc.encode(JSON.stringify(["atlanta-new-sign-request-v1",requestId])));
    const project=Array.from(new Uint8Array(hash).subarray(0,16),v=>v.toString(16).padStart(2,"0")).join("");
    const payload={project,title,address,origin:"staff-new-sign",stage:"Draft",deposit:"Not recorded",sites:[],events:[],rows:[],refs:[],check:[]};
    const res=await fetch(base+"/rest/v1/awl_permit_imports?on_conflict=source_id",{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json",Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({source_id:project,payload})});
@@ -45,10 +47,8 @@ Deno.serve(async (req:Request)=>{
    if(!Array.isArray(inserted)||inserted.length>1)throw Error("Invalid insert result");
    const rows=inserted.length?inserted:await read("awl_permit_imports?select=payload&source_id=eq."+project);
    const saved=rows[0]?.payload;
-   if(rows.length!==1||saved?.project!==project||saved.origin!==payload.origin||
-      typeof saved.title!=="string"||saved.title.toLowerCase()!==title.toLowerCase()||
-      typeof saved.address!=="string"||saved.address.toLowerCase()!==address.toLowerCase())
-     return reply({error:"This project could not be created because a conflicting record already exists."},409);
+   if(rows.length!==1||saved?.project!==project||saved.origin!==payload.origin||saved.title!==title||saved.address!==address)
+     return reply({error:"This submission conflicts with an existing request. No project was changed."},409);
    return reply({project:saved,created:inserted.length===1},inserted.length?201:200);
  }
  if(input.action!==undefined&&input.action!=="list")return reply({error:"Invalid action"},400);
