@@ -1554,7 +1554,7 @@ document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click
 document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target === m) m.classList.remove("open"); }));
 
 const navLogin = $("nav-login");
-function refreshNav() { navLogin.textContent = session ? "Staff workspace" : "Log in"; }
+function refreshNav() { navLogin.textContent = session ? "Staff workspace" : "Staff login"; }
 refreshNav();
 navLogin.addEventListener("click", e => { e.preventDefault(); if (session) openHitmap(); else { $("login-err").textContent = ""; openModal("m-login"); } });
 $("l-go").addEventListener("click", login);
