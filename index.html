@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="/quote-intake.js" defer></script>
 <title>Atlanta Wholesale LED</title>
 <meta name="description" content="Commercial and industrial LED fixtures sold by the case to contractors, distributors and sign shops. Tucker, GA. Pricing quoted privately.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -90,7 +91,22 @@
   .nav a:hover { background: var(--paper-2); color: var(--ink); }
   .nav a.cta { background: var(--ink); color: var(--paper); font-weight: 600; margin-left: 4px; }
   .nav a.cta:hover { background: var(--ink-2); }
-  @media (max-width: 640px) { .nav a:not(.cta):not(.login) { display: none; } }
+  @media (max-width: 640px) {
+    html { scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 105px); }
+    .top .wrap { height: auto; min-height: 86px; display: block; padding-top: 8px; padding-bottom: 6px; }
+    .top .nav { gap: 4px; margin-top: 4px; }
+    .nav a { font-size: 14px; padding: 8px; }
+    .nav a:not(.cta):not(.login):not(.nav-catalog) { display: none; }
+    .nav a.cta { margin-left: 0; }
+  }
+  .awl-quote-item { display:grid; grid-template-columns:minmax(0,1fr) 6rem auto; gap:8px; align-items:end; margin-bottom:10px; }
+  .awl-quote-field { display:block; min-width:0; }
+  .awl-quote-field span { display:block; font-weight:650; margin-bottom:3px; }
+  .awl-quote-field input { width:100%; }
+  .awl-quote-trap { position:absolute; left:-10000px; width:1px; height:1px; overflow:hidden; }
+  .awl-quote-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .awl-quote-actions [hidden] { display:none !important; }
+  @media (max-width:420px) { .awl-quote-item { grid-template-columns:minmax(0,1fr) 5rem; } .awl-quote-item button { grid-column:1/-1; justify-self:start; } }
 
   /* Hero */
   .hero { padding: clamp(40px, 7vw, 96px) 0 clamp(32px, 5vw, 64px); }
@@ -615,10 +631,10 @@
   <div class="wrap">
     <a class="brand" href="#top"><i></i>Atlanta Wholesale LED</a>
     <nav class="nav" aria-label="Site">
-      <a href="#catalog">Catalog</a>
+      <a href="#catalog" class="nav-catalog">Catalog</a>
       <a href="#pricing">Pricing</a>
       <a href="#contact">Contact</a>
-      <a href="#" class="login" id="nav-login">Log in</a>
+      <a href="#" class="login" id="nav-login">Staff login</a>
       <a class="cta" href="#contact">Request pricing</a>
     </nav>
   </div>
@@ -631,7 +647,7 @@
       <p class="lede">Commercial and industrial LED fixtures, sold by the case to contractors, electrical distributors and sign shops. No public pricing. Every account is quoted directly.</p>
       <div class="actions">
         <a class="btn primary" href="#catalog">Browse the catalog</a>
-        <a class="btn ghost" href="#contact">Open a wholesale account</a>
+        <a class="btn ghost" href="#contact">Request a trade quote</a>
       </div>
       <div class="facts">
         <div><b>Tucker, GA warehouse</b><span>Pick up same day or ship nationwide</span></div>
@@ -688,14 +704,15 @@
             Monday to Friday, 9am to 5pm
           </address>
         </div>
-        <div class="form" id="form">
+        <form class="form" id="form" aria-label="Request a trade quote">
+          <h3>Request a trade quote</h3>
           <div class="row">
-            <div class="field"><label for="f-name">Name</label><input id="f-name" autocomplete="name"></div>
-            <div class="field"><label for="f-co">Company</label><input id="f-co" autocomplete="organization"></div>
+            <div class="field"><label for="f-name">Name</label><input id="f-name" autocomplete="name" maxlength="100" required></div>
+            <div class="field"><label for="f-co">Company</label><input id="f-co" autocomplete="organization" maxlength="150" required></div>
           </div>
           <div class="row">
-            <div class="field"><label for="f-email">Email</label><input id="f-email" type="email" autocomplete="email"></div>
-            <div class="field"><label for="f-phone">Phone</label><input id="f-phone" type="tel" autocomplete="tel"></div>
+            <div class="field"><label for="f-email">Email</label><input id="f-email" type="email" autocomplete="email" maxlength="254" required></div>
+            <div class="field"><label for="f-phone">Phone (optional)</label><input id="f-phone" type="tel" autocomplete="tel" maxlength="40"></div>
           </div>
           <div class="field">
             <label for="f-type">Business type</label>
@@ -707,10 +724,20 @@
               <option>Other trade</option>
             </select>
           </div>
-          <div class="field"><label for="f-msg">Products and quantities</label><textarea id="f-msg" placeholder="e.g. 40 LED UFO High Bay 240W, 20 LED Backlit Panel 2×4"></textarea></div>
-          <button class="btn primary" id="send" type="button">Send pricing request</button>
-          <p class="note">Opens your email app with the request filled in. Quotes go out the same business day.</p>
-        </div>
+          <div class="field"><label for="quote-fulfillment">Pickup or shipping</label>
+            <select id="quote-fulfillment" required><option value="">Choose an option</option><option>Tucker pickup</option><option>Shipping</option><option>Not sure yet</option></select>
+          </div>
+          <fieldset><legend>Products and quantities</legend><div id="quote-items"></div><button class="btn ghost" id="quote-add" type="button">Add another product</button></fieldset>
+          <div class="field"><label for="f-msg">Job notes (optional)</label><textarea id="f-msg" maxlength="1500" placeholder="Add a model, job ZIP code, or delivery notes."></textarea></div>
+          <div class="awl-quote-trap" aria-hidden="true"><label for="quote-website">Leave empty</label><input id="quote-website" tabindex="-1" autocomplete="off"></div>
+          <div class="awl-quote-actions">
+            <button class="btn primary" id="quote-submit" type="submit" hidden disabled>Submit quote request</button>
+            <button class="btn ghost" id="send" type="button">Open email draft</button>
+            <button class="btn ghost" id="quote-again" type="button" hidden>Start another quote</button>
+          </div>
+          <p class="note" id="quote-status" role="status" tabindex="-1">Use the email draft if online sending is unavailable.</p>
+          <p class="note">Opening an email draft does not send it. Pricing is always quoted privately.</p>
+        </form>
       </div>
     </div>
   </section>
@@ -740,6 +767,7 @@
    <button type="button" data-staff-tab="prospects" role="tab" id="staff-tab-prospects" aria-controls="staff-prospects" aria-selected="true">Prospects</button>
    <button type="button" data-staff-tab="counter" role="tab" id="staff-tab-counter" aria-controls="staff-counter" aria-selected="false" tabindex="-1">QuickBooks</button>
    <a href="/permits.html" class="awl-permit-link">Permits</a>
+   <a href="/quote-inbox.html" class="awl-permit-link">Quote requests</a>
   </div>
   <div class="awl-staff-actions"><button class="btn ghost" type="button" id="hm-site">Back to site</button><button class="btn dark" type="button" id="hm-logout">Log out</button></div>
  </header>
@@ -1354,12 +1382,13 @@ document.getElementById("d-close").addEventListener("click", closeDrawer);
 scrim.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer(); });
 document.getElementById("d-req").addEventListener("click", () => {
-  const msg = document.getElementById("f-msg");
-  const line = current.name + " — qty: ";
-  msg.value = msg.value ? msg.value.replace(/\s*$/, "\n") + line : line;
   closeDrawer();
-  document.getElementById("contact").scrollIntoView({ behavior: "smooth" });
-  setTimeout(() => msg.focus(), 400);
+  if(!window.AWLQuote?.addProduct(current.name)){
+    const msg = document.getElementById("f-msg"), line = current.name + " — qty: ";
+    msg.value = msg.value ? msg.value.replace(/\s*$/, "\n") + line : line;
+    msg.focus({preventScroll:true});
+  }
+  document.getElementById("form").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
 });
 
 /* Catalog builder: pick products, get a branded PDF, all in the browser */
@@ -3259,7 +3288,8 @@ document.getElementById("send").addEventListener("click", () => {
   const v = id => document.getElementById(id).value.trim();
   const body = [
     `Name: ${v("f-name")}`, `Company: ${v("f-co")}`, `Email: ${v("f-email")}`, `Phone: ${v("f-phone")}`,
-    `Business type: ${v("f-type")}`, "", "Products and quantities:", v("f-msg")
+    `Business type: ${v("f-type")}`, "", "Products and quantities:",
+    ...(window.AWLQuote?.emailLines()||[]), v("f-msg")
   ].join("\n");
   const subject = `Wholesale pricing request${v("f-co") ? " from " + v("f-co") : ""}`;
   window.location.href = `mailto:patrick@atlantawholesaleled.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
