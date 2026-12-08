@@ -538,6 +538,43 @@ function renderChecklist(host,p){
 // Key by the exact source record, not title. A fresh authorized list gets fresh records.
 const designBriefsByRecord=new WeakMap();
 let permitResizeCleanup=null;
+function renderNotionPilot(host,p,token){
+ if(!p.project||!/\bj\s*&\s*j\b/i.test(p.title||''))return;
+ const report=cardDetails('Notion · read-only pilot');
+ const intro=el('p','Check this job against Notion without changing either copy.','muted');
+ const load=el('button','Check Notion');load.type='button';
+ const message=el('p',null,'muted');message.setAttribute('role','status');
+ const result=el('div');
+ const list=(label,items,format)=> {
+  const heading=el('h4',label);result.append(heading);
+  if(items===null){result.append(el('p','Not available in this check.','muted'));return;}
+  if(!items?.length){result.append(el('p','None returned.','muted'));return;}
+  const ul=el('ul');for(const item of items)ul.append(el('li',format(item)));result.append(ul);
+ };
+ load.addEventListener('click',async()=>{
+  if(!token||token!==currentToken())return;
+  load.disabled=true;message.textContent='Checking Notion…';result.replaceChildren();
+  try{
+   const r=await fetch('/.netlify/functions/permits-notion-pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:p.project,token}),cache:'no-store',signal:AbortSignal.timeout(20000)});
+   const data=await r.json();
+   if(!report.isConnected||token!==currentToken())return;
+   if(!r.ok){message.textContent=data.error||'Could not check Notion.';return;}
+   message.textContent='Read from Notion. No changes made.';
+   if(data.view)result.append(el('p','Notion view: '+data.view.name+' ('+data.view.type+')','muted'));
+   list('Live project fields',data.fields,x=>x.label+': '+x.value);
+   list('Page notes',data.notes,String);
+   list('Comments returned by Notion',data.comments,x=>(x.date?x.date+' · ':'')+x.text);
+   list('File names · Open originals in Notion',data.files,String);
+   if(data.partial)result.append(el('p','This check does not include every page block or comment.','muted'));
+   if(/^https:\/\/www\.notion\.so\/[\da-f]{32}$/.test(data.url)){
+    const a=el('a','Open original in Notion');a.href=data.url;a.target='_blank';a.rel='noopener noreferrer';result.append(a);
+   }
+  }catch{if(report.isConnected&&token===currentToken())message.textContent='Could not check Notion. Try again.';}
+  finally{load.disabled=false;}
+ });
+ report.append(intro,load,message,result);host.append(report);
+}
+
 function render(source,job,initialPanel='overview',projectBoard=null) {
   const token=currentToken();
   const temporary=permitOfficeDrafts.get(source.project)||[];
@@ -631,6 +668,7 @@ function render(source,job,initialPanel='overview',projectBoard=null) {
   const fileList=el('ul');for(const ref of p.refs||[])fileList.append(el('li',getFileName(ref.path)));
   const goDesign=el('button','Open in Design & PDF');goDesign.type='button';goDesign.addEventListener('click',()=>{open.design=true;mobile='design';draw();buttons.design.focus();});
   refs.append(fileList,goDesign);sections.overview.append(refs);
+  renderNotionPilot(sections.overview,p,token);
   renderDesign(p,sections.design,design);
 }
 function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token;}catch{return null;}}
