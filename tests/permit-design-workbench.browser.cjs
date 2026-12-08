@@ -1,0 +1,59 @@
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const path=require('node:path');
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
+ try {
+ for (const width of [1360,390]) {
+  const page=await b.newPage({viewport:{width,height:920}});
+  page.on('pageerror',e=>console.error('PAGE',e.message));page.setDefaultTimeout(4500);
+  const origin='https://atlantawholesaleled.com';
+  const p={project:'1234567890abcdef1234567890abcdef',title:'Sample Market',stage:'Awaiting Permit',deposit:'Not recorded',sites:[],events:[],rows:[{category:'Sign Design (Sizing)',complete:'5 × 10',pending:''}],refs:[],check:[]};
+  await page.addInitScript(()=>localStorage.setItem('awl_session',JSON.stringify({token:'fictional'})));
+  const headers={'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'content-type'};
+  await page.route('**/*',async r=>{
+   const req=r.request(),u=new URL(req.url());
+   if(req.method()==='OPTIONS')return r.fulfill({status:204,headers});
+   if(u.origin===origin&&['/permits.html','/permits.js'].includes(u.pathname))return r.fulfill({contentType:u.pathname.endsWith('html')?'text/html':'text/javascript',body:readFileSync(path.join(__dirname,'..',u.pathname.slice(1)))});
+   if(process.env.PERMIT_ASSETS && u.origin===origin && (u.pathname==='/permit-design.js'||u.pathname.startsWith('/permit-assets/')))return r.fulfill({contentType:u.pathname.endsWith('.json')?'application/json':'text/javascript',body:readFileSync(path.join(process.env.PERMIT_ASSETS,u.pathname.slice(1)))});
+   if(u.pathname==='/permit-assets/fonts.json')return r.fulfill({json:{}});
+   if(u.pathname==='/permit-design.js')return r.fulfill({contentType:'text/javascript',body:"window.PDFLib={};window.fontkit={};window.AwlPermitDesign={generate:async data=>{window.fixturePDF=data;return new Uint8Array([37,80,68,70]);}};"});
+   if(u.pathname.endsWith('.js')&&u.origin===origin)return r.fulfill({contentType:'text/javascript',body:''});
+   if(u.pathname.endsWith('/awl-permits'))return r.fulfill({headers,json:{projects:[p]}});
+   if(u.pathname.endsWith('/awl-permit-tasks'))return r.fulfill({headers,status:503,json:{}});
+   return r.abort();
+  });
+  await page.goto(origin+'/permits.html');
+  await page.getByRole('heading',{name:'Sample Market',exact:true}).waitFor();
+  await page.getByText('Project Status Board').click();
+  assert.equal(await page.getByRole('button',{name:'Sample Market',exact:true}).count(),1);
+  assert.equal(await page.getByRole('table').getByText('5 × 10').count(),1);
+  const design=page.locator('#permit-panel-design'),mid=page.locator('#permit-panel-overview'),out=page.locator('#permit-panel-outreach');
+  if(width>1100){const [a,c,d]=await Promise.all([design.boundingBox(),mid.boundingBox(),out.boundingBox()]);assert.ok(a.x<c.x&&c.x<d.x);}
+  else {assert.ok(!(await design.isVisible())&&!(await out.isVisible()));await page.getByRole('button',{name:'← Design & PDF'}).click();}
+  const brief=design.getByRole('textbox',{name:'Describe the sign'});
+  await brief.fill('Letters: SAMPLE MARKET\nFace color: yellow');
+  await design.getByRole('button',{name:'Use sign brief'}).click();
+  assert.equal(await design.getByLabel('Sign lettering · Line 1').isVisible(),false);
+  assert.equal(await design.getByLabel('Sign lettering · Line 2').isVisible(),true);
+  assert.equal(await design.getByRole('button',{name:'Generate PDF'}).isEnabled(),false);
+  await design.getByLabel('Sign lettering · Line 2').fill('GROCERY');
+  await design.getByRole('button',{name:'Generate PDF'}).click();
+  await design.getByRole('link',{name:'Download PDF'}).waitFor();
+  if(process.env.PERMIT_ASSETS){
+   const [download]=await Promise.all([page.waitForEvent('download'),design.getByRole('link',{name:'Download PDF'}).click()]);
+   const bytes=readFileSync(await download.path());
+   assert.equal(bytes.subarray(0,4).toString(),'%PDF');assert.ok(bytes.length>1000);
+  }else assert.deepEqual(await page.evaluate(()=>window.fixturePDF),{project:'Sample Market',line1:'SAMPLE MARKET',line2:'GROCERY',color:'#fecc03',version:1});
+  await brief.fill('Line 1: FIRST\nLetters: SECOND');
+  await design.getByRole('button',{name:'Use sign brief'}).click();
+  assert.ok(await design.getByLabel('Sign lettering · Line 1').isVisible());
+  assert.equal(await design.getByRole('button',{name:'Generate PDF'}).isEnabled(),false);
+  if(width<1100){await page.getByRole('button',{name:'Permit Outreach →'}).click();assert.ok(await out.isVisible());}
+  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);assert.equal(overflow,false);
+  await page.close();
+ }
+ console.log('PASS: desktop three-panel layout, mobile tabs, status board, project table, missing/ambiguous rows, PDF handoff; fictional projects; real PDF assets when PERMIT_ASSETS is set');
+ }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});
