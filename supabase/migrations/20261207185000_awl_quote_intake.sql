@@ -30,6 +30,6 @@ begin
   insert into public.awl_quote_requests(request_id,contact_hash,payload) values(q_request,q_contact,q_data) returning * into existing;
   return jsonb_build_object('status','created','receipt',existing.receipt_id);
 end;
-$;
+$$;
 revoke all on function public.awl_store_quote(uuid,text,jsonb) from PUBLIC, anon, authenticated;
 grant execute on function public.awl_store_quote(uuid,text,jsonb) to service_role;
