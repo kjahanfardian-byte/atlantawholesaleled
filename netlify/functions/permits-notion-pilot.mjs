@@ -1,0 +1,69 @@
+const site = 'https://atlantawholesaleled.com';
+const identityEndpoint = 'https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-api';
+const notionEndpoint = 'https://api.notion.com/v1';
+const headers = {'Content-Type':'application/json', 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'};
+const response = (status, body) => Response.json(body, {status, headers});
+const id = value => typeof value === 'string' && /^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(value) ? value.replaceAll('-', '').toLowerCase() : '';
+const text = (parts, limit=800) => Array.isArray(parts) ? parts.map(part => part?.plain_text ?? '').join('').slice(0,limit) : '';
+const safeList = value => Array.isArray(value) ? value : [];
+function fieldValue(property){
+ const value=property?.[property.type];
+ switch(property?.type){
+  case 'status':case 'select':return value?.name;
+  case 'title':case 'rich_text':return text(value);
+  case 'number':case 'checkbox':return value == null ? '' : String(value);
+  case 'date':return value?.start;
+  case 'multi_select':return safeList(value).map(v=>v.name).join(', ');
+  default:return '';
+ }
+}
+function fileNames(page, blocks){
+ const props=Object.values(page.properties??{}).flatMap(p=>p.type==='files'?safeList(p.files).map(f=>f?.name):[]);
+ const files=blocks.flatMap(b=>['file','image','pdf','video','audio'].includes(b.type)?[b[b.type]?.name || text(b[b.type]?.caption) || b.type]:[]);
+ return [...new Set([...props,...files].filter(v=>typeof v==='string'))].slice(0,30).map(v=>v.slice(0,200));
+}
+export function makeHandler({env, request}) {
+ return async function handle(req) {
+  if(req.method!=='POST')return response(405,{error:'Unsupported method.'});
+  if(new URL(req.url).origin!==site || req.headers.get('origin')!==site)return response(404,{error:'Not available here.'});
+  const owner=env('AWL_PERSONAL_OWNER_EMAIL')?.trim().toLowerCase();
+  const pilot=id(env('NOTION_PILOT_PROJECT_ID'));
+  const key=env('NOTION_API_KEY');
+  if(env('NOTION_PILOT_ENABLED')!=='1'||!key||!pilot||!owner)return response(404,{error:'Notion pilot is not enabled.'});
+  if(req.headers.get('content-type')?.split(';')[0]!=='application/json')return response(415,{error:'Expected JSON.'});
+  let body;
+  try{
+   const raw=await req.text();
+   if(raw.length>4096)return response(413,{error:'Request is too large.'});
+   body=JSON.parse(raw);
+  }catch{return response(400,{error:'Invalid request.'});}
+  if(!/^([\w-]{10,1500})\.([\w-]{43})$/.test(typeof body?.token==='string'?body.token:''))return response(401,{error:'Please sign in again.'});
+  try{
+   // Trust only the authenticated server result, not an email supplied by the browser.
+   const auth=await request(identityEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'me',token:body.token}),redirect:'error',signal:AbortSignal.timeout(6000)});
+   if(!auth.ok)return response(403,{error:'This Notion pilot is private.'});
+   const account=await auth.json();
+   if(typeof account.email!=='string'||account.email.trim().toLowerCase()!==owner)return response(403,{error:'This Notion pilot is private.'});
+   if(id(body.projectId)!==pilot)return response(404,{error:'This project is not part of the Notion pilot.'});
+   const viewId=id(env('NOTION_PILOT_VIEW_ID'));
+   const notion=(path)=>request(notionEndpoint+path,{headers:{Authorization:'Bearer '+key,'Notion-Version':'2026-12-01'},redirect:'error',signal:AbortSignal.timeout(8000)});
+   const optional=async(path)=>{
+    try{const result=await notion(path);return result.ok?await result.json():null;}catch{return null;}
+   };
+   const res=await notion('/pages/'+pilot);
+   if(!res.ok)return response(502,{error:'Notion did not return the selected page. Check the connection and page access.'});
+   const page=await res.json();
+   if(id(page.id)!==pilot||page.archived||page.in_trash)return response(404,{error:'The selected Notion page is not available.'});
+   const [children,comments,view]=await Promise.all([optional('/blocks/'+pilot+'/children?page_size=30'),optional('/comments?block_id='+pilot+'&page_size=20'),viewId?optional('/views/'+viewId):null]);
+   const blocks=safeList(children?.results);
+   return response(200,{url:'https://www.notion.so/'+pilot,
+    fields:Object.entries(page.properties??{}).map(([label,value])=>({label:label.slice(0,180),value:fieldValue(value)})).filter(x=>typeof x.value==='string'&&x.value.length).slice(0,40),
+    notes:children?blocks.map(b=>text(b[b.type]?.rich_text)).filter(Boolean):null,
+    comments:comments?safeList(comments.results).map(c=>({text:text(c.rich_text),date:typeof c.created_time==='string'?c.created_time.slice(0,10):''})).filter(c=>c.text):null,
+    files:children?fileNames(page,blocks):null,
+    view:view&&typeof view.name==='string'?{name:view.name.slice(0,120),type:typeof view.type==='string'?view.type.slice(0,40):''}:null,
+    partial:Boolean(children?.has_more||comments?.has_more||blocks.some(b=>b.has_children))});
+  }catch{return response(502,{error:"Couldn't verify the connection right now. Try again."});}
+ };
+}
+export default makeHandler({env:name=>globalThis.Netlify?.env.get(name),request:(...args)=>fetch(...args)});
