@@ -5,6 +5,71 @@
 .permit-tasks{padding-left:0;list-style:none}.permit-tasks li{padding:10px 0;border-bottom:1px solid #ededf0}.permit-task-name{display:flex;align-items:center;gap:8px;font-weight:700}.permit-task-name input{width:18px;height:18px}.permit-task-add{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin-top:12px}.permit-task-add input{display:block;padding:8px;border-radius:8px;border:1px solid #bbb;margin-top:3px;font:inherit}.permit-task-add button:disabled{opacity:.55}
 .permit-gallery img[hidden]{display:none}
 main{max-width:1520px}.permit-workbench{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.permit-job-panel{min-width:0}.permit-pdf-form label,.permit-pdf-result label{display:grid;gap:5px;margin:8px 0;font-weight:650}.permit-pdf-form input:not([type=color]),.permit-pdf-result select{width:100%;min-width:0;padding:8px;border:1px solid #bbb;border-radius:8px;font:inherit}.permit-pdf-form input[type=color]{width:44px;height:34px}.permit-pdf-result,.permit-draft-attachment{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.permit-pdf-result label{width:100%}.permit-draft-attachment:empty{display:none}.permit-draft-attachment{padding:8px 0;font-size:13px}.permit-job-panel .grid{grid-template-columns:1fr}@media(min-width:1100px){.permit-workbench[data-side=left]{grid-template-columns:minmax(300px,1fr) minmax(0,2fr)}.permit-workbench[data-side=right]{grid-template-columns:minmax(0,2fr) minmax(300px,1fr)}.permit-workbench[data-side=both]{grid-template-columns:minmax(300px,1fr) minmax(0,1.45fr) minmax(300px,1fr)}.workbench-outreach,.workbench-design{background:#f0f1f5;border:1px solid #dddfe7;border-radius:15px;padding:14px}}
-.permit-design-thread{display:grid;gap:12px;margin:16px 0}.permit-design-user,.permit-design-assistant{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.permit-design-user{justify-self:end;max-width:90%;padding:9px 13px;border-radius:18px;background:#e8e8ec}.permit-design-composer{display:flex;align-items:end;gap:8px;padding:8px 10px;border:1px solid #cbcbd1;background:white;border-radius:22px}.permit-design-composer textarea{min-width:0;width:100%;padding:6px;resize:vertical;border:0;background:transparent;font:inherit;color:inherit}.permit-design-composer button{flex:none;width:42px;height:42px;border-radius:50%;padding:0;background:#242424;color:white;border:0;font-size:22px}.permit-design-fields{border-top:1px solid #ccc;margin-top:16px;padding-top:10px}.permit-pdf-form [hidden]{display:none}.permit-design-fields>button+button{margin-left:8px}.permit-design-summary{overflow-wrap:anywhere}.permit-project-page{margin:0 0 16px}.permit-project-page h2{font-size:clamp(25px,3vw,38px);line-height:1.15;margin:8px 0 16px}.permit-project-properties{display:grid;grid-template-columns:minmax(76px,auto) minmax(0,1fr);gap:8px 14px;margin:0}.permit-project-properties dt{color:#64646d}.permit-project-properties dd{margin:0;overflow-wrap:anywhere}.permit-notion-table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12px}.permit-notion-table :is(th,td){text-align:left;vertical-align:top;border:1px solid #dedee4;padding:7px;overflow-wrap:anywhere;white-space:pre-wrap}.permit-notion-table thead{background:#f1f1f3}.permit-notion-table tbody th{font-weight:500}.permit-status-board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(145px,1fr);gap:8px;overflow-x:auto;padding:10px 0 4px}.permit-board-column{min-width:0;background:#f0f0f2;border-radius:7px;padding:7px}.permit-board-column h4{margin:0 0 8px;font-size:12px}.permit-board-column button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;margin-bottom:6px;font-size:13px;border-color:transparent;padding:8px}.permit-board-column button.selected{border-color:#3879c2}.permit-board-column[data-stage="in progress"]{background:#eaf2fc}.permit-board-column[data-stage="awaiting permit"]{background:#fff4d5}.permit-board-column[data-stage="installation scheduled"]{background:#ffedd9}.permit-board-column[data-stage="completed"]{background:#e2f4e8}.workbench-outreach{overflow-wrap:anywhere}.workbench-overview .card,.workbench-activity .card{border-radius:8px}.permit-job-panel [hidden],.permit-job-panel form[hidden]{display:none!important}
-.workbench-overview,.workbench-activity{background:#202020;color:#f0f0f0;border-radius:10px;padding:clamp(12px,2vw,26px)}.workbench-overview .card,.workbench-activity .card{background:#242424;border-color:#3a3a3a;color:#f0f0f0}.workbench-overview .muted,.workbench-activity .muted,.workbench-overview .permit-project-properties dt,.workbench-activity small{color:#bbb}.workbench-overview .permit-notion-table :is(th,td){border-color:#3b3b3b}.workbench-overview .permit-notion-table thead{background:#2e2e2e}.workbench-overview .permit-board-column{background:#303030}.workbench-overview .permit-board-column[data-stage="in progress"]{background:#203246}.workbench-overview .permit-board-column[data-stage="awaiting permit"]{background:#3d3420}.workbench-overview .permit-board-column[data-stage="installation scheduled"]{background:#493020}.workbench-overview .permit-board-column[data-stage="completed"]{background:#233a2c}.workbench-overview .permit-board-column button{background:#ffffff0e;color:#f6f6f6}.workbench-overview .permit-board-column button.selected{border-color:#76a9ec}.workbench-overview .permit-tasks li{border-color:#444}
-</style><script src="/permit-assets/pdf-lib.min.js" defer></script><script src="/permit-assets/fontkit.umd.min.js" defer></script><script src="/permit-design.js" defer></script><script src="/permits.js" defer></script></head><body><main><a href="/">← Atlanta Wholesale LED</a><header><h1>Permits</h1><p class="muted">Staff workspace · Notion import</p></header><p id="permit-status" class="card" role="status">Checking staff access…</p><section id="permit-projects" aria-label="Imported projects"></section><button id="permit-retry" type="button" hidden>Retry</button></main></body></html>
+.permit-design-thread{display:grid;gap:12px;margin:16px 0}.permit-design-user,.permit-design-assistant{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.permit-design-user{justify-self:end;max-width:90%;padding:9px 13px;border-radius:18px;background:#e8e8ec}.permit-design-composer{display:flex;align-items:end;gap:8px;padding:8px 10px;border:1px solid #cbcbd1;background:white;border-radius:22px}.permit-design-composer textarea{min-width:0;width:100%;padding:6px;resize:vertical;border:0;background:transparent;font:inherit;color:inherit}.permit-design-composer button{flex:none;width:42px;height:42px;border-radius:50%;padding:0;background:#242424;color:white;border:0;font-size:22px}.permit-design-fields{border-top:1px solid #ccc;margin-top:16px;padding-top:10px}.permit-pdf-form [hidden]{display:none}.permit-design-fields>button+button{margin-left:8px}.permit-design-summary{overflow-wrap:anywhere}.permit-project-page{margin:0 0 16px}.permit-project-page h2{font-size:clamp(25px,3vw,38px);line-height:1.15;margin:8px 0 16px}.permit-project-properties{display:grid;grid-template-columns:minmax(76px,auto) minmax(0,1fr);gap:8px 14px;margin:0}.permit-project-properties dt{color:#64646d}.permit-project-properties dd{margin:0;overflow-wrap:anywhere}.permit-notion-table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12px}.permit-notion-table :is(th,td){text-align:left;vertical-align:top;border:1px solid #dedee4;padding:7px;overflow-wrap:anywhere;white-space:pre-wrap}.permit-notion-table thead{background:#f1f1f3}.permit-notion-table tbody th{font-weight:500}.permit-status-board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(145px,1fr);gap:8px;overflow-x:auto;padding:10px 0 4px}.permit-board-column{min-width:0;background:#f0f0f2;border-radius:7px;padding:7px}.permit-board-column h4{margin:0 0 8px;font-size:12px}.permit-board-column button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;margin-bottom:6px;font-size:13px;border-color:transparent;padding:8px}.permit-board-column button.selected{border-color:#3879c2}.workbench-outreach{overflow-wrap:anywhere}.workbench-overview .card,.workbench-activity .card{border-radius:8px}.permit-job-panel [hidden],.permit-job-panel form[hidden]{display:none!important}
+
+/* Full-width staff desk. Subtle surfaces group tools without changing their content. */
+:root{color-scheme:light;--ink:#22242a;--muted:#51545c;--line:#d7d8dd;--control:#b0b2ba;--paper:#fcfcfd;--focus:#40464f}
+body{background:#eceef0;color:var(--ink);font-size:14px}
+main{width:100%;max-width:none;min-width:0;margin:0;padding:12px clamp(12px,1.25vw,24px) 16px}
+.permit-masthead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 20px;margin:0 0 12px;padding:3px 2px 10px;border-bottom:1px solid var(--line)}
+.permit-masthead a{color:#42454d;text-decoration:none;font-size:13px;font-weight:680}
+.permit-masthead a:hover{text-decoration:underline}
+.permit-masthead h1{margin:0;font-size:clamp(24px,2vw,32px);line-height:1.1}
+.permit-masthead .muted{margin:0;font-size:12px;letter-spacing:.025em}
+.permit-brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.permit-selector-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px}
+.permit-project-pick{min-width:0;margin:0;color:var(--muted);font-size:12px}
+.permit-project-pick :is(select,input){width:100%;min-width:0;min-height:40px;border:1px solid var(--control);border-radius:8px;padding:7px 10px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px}
+.permit-job-nav{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
+.permit-job-nav button{background:#f7f7f8;color:#34363d;border-color:var(--line);padding:7px 12px;font-weight:650;min-height:38px}
+.permit-job-nav [aria-pressed=true]{background:#dedfe3;color:#202127;border-color:#b2b4bb}
+.permit-job-panel{min-width:0;padding:clamp(12px,1.2vw,22px);border:1px solid var(--line);border-radius:12px;color:var(--ink)}
+.workbench-design{background:linear-gradient(145deg,#fafafb,#f0f1f4)}
+.workbench-overview,.workbench-activity{background:linear-gradient(145deg,#f8f9fa,#edeef0)}
+.workbench-outreach{background:linear-gradient(145deg,#f7f7f8,#ebecef)}
+.permit-job-panel .card{background:var(--paper);border-color:var(--line);color:var(--ink);box-shadow:none;border-radius:9px;padding:12px;margin:10px 0}
+.permit-job-panel .grid .card,.permit-job-panel .permit-gallery .card{margin:0}
+.permit-job-panel :is(.muted,small,.permit-project-properties dt){color:var(--muted)}
+.permit-job-panel :is(h3,h4){letter-spacing:-.018em;margin:0 0 6px}
+.permit-job-panel h3{font-size:16px}
+.permit-project-page{margin:0 0 10px;padding:0 0 10px;border-bottom:1px solid var(--line)}
+.permit-project-page h2{font-size:clamp(24px,2.4vw,38px);margin:6px 0 12px;overflow-wrap:anywhere}
+.permit-project-properties{gap:5px 12px}
+.permit-project-properties dt{font-weight:650}
+.permit-job-panel .permit-notion-table :is(th,td){border-color:var(--line)}
+.permit-job-panel .permit-notion-table thead{background:#ebecf0}
+.permit-job-panel .permit-board-column[data-stage]{background:#eeeef1;border:1px solid var(--line)}
+.permit-job-panel .permit-board-column button{background:var(--paper);color:#292b31;border-color:transparent}
+.permit-job-panel .permit-board-column button.selected{background:#e0e1e5;border-color:#969aa3;font-weight:700}
+.permit-board-column h4{display:flex;align-items:baseline;gap:5px}
+.permit-board-column h4::before{content:"";display:inline-block;flex:none;width:6px;height:6px;border-radius:100%;background:#82858e}
+.permit-board-column[data-stage="in progress"] h4::before{background:#656973}
+.permit-board-column[data-stage="awaiting permit"] h4::before{background:#555963}
+.permit-board-column[data-stage="installation scheduled"] h4::before{background:#474b54}
+.permit-board-column[data-stage="completed"] h4::before{background:#30343b}
+.permit-job-panel .permit-tasks li{border-color:var(--line)}
+.permit-design-user{background:#e4e5e8}
+.permit-design-composer{border-color:var(--control);background:var(--paper);border-radius:15px}
+.permit-design-composer button{background:#303239}
+.permit-task-add label,.permit-task-add input{max-width:100%}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(min-width:1100px) and (min-height:560px){
+ main{height:100dvh;display:flex;flex-direction:column}
+ #permit-projects,.permit-job{display:flex;flex-direction:column;flex:1;min-height:0}
+ .permit-workbench{flex:1;min-height:0;gap:10px}
+ .permit-job-panel{overflow:auto;scrollbar-gutter:stable;overscroll-behavior-y:contain}
+}
+@media(min-width:1100px){
+ .permit-selector-bar{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+ .permit-workbench[data-side=both]{grid-template-columns:minmax(250px,1fr) minmax(0,1.7fr) minmax(250px,1fr)}
+ .permit-workbench[data-side=left]{grid-template-columns:minmax(250px,1fr) minmax(0,2.2fr)}
+ .permit-workbench[data-side=right]{grid-template-columns:minmax(0,2.2fr) minmax(250px,1fr)}
+}
+@media(max-width:620px){
+ .permit-masthead .muted{display:none}
+ .permit-selector-bar{grid-template-columns:minmax(0,1fr)}
+ .permit-job-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .permit-job-nav button{min-height:44px}
+ .permit-project-pick :is(select,input),.permit-job-panel :is(input:not([type=checkbox]),textarea,select){font-size:16px}
+}
+</style><script src="/permit-assets/pdf-lib.min.js" defer></script><script src="/permit-assets/fontkit.umd.min.js" defer></script><script src="/permit-design.js" defer></script><script src="/permits.js" defer></script></head><body><main><header class="permit-masthead"><div class="permit-brand"><a href="/">← Atlanta Wholesale LED</a><h1>Permits</h1></div><p class="muted">Staff workspace · Notion import</p></header><p id="permit-status" class="card" role="status">Checking staff access…</p><section id="permit-projects" aria-label="Imported projects"></section><button id="permit-retry" type="button" hidden>Retry</button></main></body></html>
