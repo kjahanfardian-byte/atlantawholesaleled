@@ -4,13 +4,15 @@ const notionEndpoint = 'https://api.notion.com/v1';
 const headers = {'Content-Type':'application/json', 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'};
 const response = (status, body) => Response.json(body, {status, headers});
 const id = value => typeof value === 'string' && /^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(value) ? value.replaceAll('-', '').toLowerCase() : '';
-const text = (parts, limit=800) => Array.isArray(parts) ? parts.map(part => part?.plain_text ?? '').join('').slice(0,limit) : '';
+const previewLimit=2000;
+const fullText=parts=>Array.isArray(parts)?parts.map(part=>part?.plain_text??'').join(''):'';
+const clipped=value=>value.length>previewLimit?value.slice(0,previewLimit-1)+'…':value;
 const safeList = value => Array.isArray(value) ? value : [];
 function fieldValue(property){
  const value=property?.[property.type];
  switch(property?.type){
   case 'status':case 'select':return value?.name;
-  case 'title':case 'rich_text':return text(value);
+  case 'title':case 'rich_text':return fullText(value);
   case 'number':case 'checkbox':return value == null ? '' : String(value);
   case 'date':return value?.start;
   case 'multi_select':return safeList(value).map(v=>v.name).join(', ');
@@ -19,8 +21,8 @@ function fieldValue(property){
 }
 function fileNames(page, blocks){
  const props=Object.values(page.properties??{}).flatMap(p=>p.type==='files'?safeList(p.files).map(f=>f?.name):[]);
- const files=blocks.flatMap(b=>['file','image','pdf','video','audio'].includes(b.type)?[b[b.type]?.name || text(b[b.type]?.caption) || b.type]:[]);
- return [...new Set([...props,...files].filter(v=>typeof v==='string'))].slice(0,30).map(v=>v.slice(0,200));
+ const files=blocks.flatMap(b=>['file','image','pdf','video','audio'].includes(b.type)?[b[b.type]?.name || fullText(b[b.type]?.caption) || b.type]:[]);
+ return [...new Set([...props,...files].filter(v=>typeof v==='string'))];
 }
 export function makeHandler({env, request}) {
  return async function handle(req) {
@@ -55,14 +57,28 @@ export function makeHandler({env, request}) {
    const page=await res.json();
    if(id(page.id)!==pilot||page.archived||page.in_trash)return response(404,{error:'The selected Notion page is not available.'});
    const [children,comments,view]=await Promise.all([optional('/blocks/'+pilot+'/children?page_size=30'),optional('/comments?block_id='+pilot+'&page_size=20'),viewId?optional('/views/'+viewId):null]);
-   const blocks=safeList(children?.results);
+   const blocks=Array.isArray(children?.results)?children.results:null;
+   const notes=blocks?.map(b=>fullText(b[b.type]?.rich_text)).filter(Boolean)??null;
+   const commentsList=Array.isArray(comments?.results)?comments.results.map(c=>({
+    text:fullText(c.rich_text),date:typeof c.created_time==='string'?c.created_time:''
+   })).filter(c=>c.text):null;
+   const fields=Object.entries(page.properties??{}).map(([label,value])=>({label,value:fieldValue(value)})).filter(x=>typeof x.value==='string'&&x.value.length);
+   const files=fileNames(page,blocks??[]);
+   const nested=blocks?.some(b=>b.has_children);
+   const blockScopeIncomplete=!blocks||nested||children.has_more;
+   const status={
+    fields:!page.properties?'unavailable':fields.length>40||fields.some(x=>x.value.length>previewLimit||x.label.length>180)?'partial':'checked',
+    notes:!blocks?'unavailable':blockScopeIncomplete||notes.some(x=>x.length>previewLimit)?'partial':'checked',
+    comments:!commentsList?'unavailable':comments.has_more||commentsList.some(x=>x.text.length>previewLimit)?'partial':'checked',
+    files:!blocks&&!files.length?'unavailable':blockScopeIncomplete||files.length>30||files.some(x=>x.length>200)?'partial':'checked'
+   };
    return response(200,{url:'https://www.notion.so/'+pilot,
-    fields:Object.entries(page.properties??{}).map(([label,value])=>({label:label.slice(0,180),value:fieldValue(value)})).filter(x=>typeof x.value==='string'&&x.value.length).slice(0,40),
-    notes:children?blocks.map(b=>text(b[b.type]?.rich_text)).filter(Boolean):null,
-    comments:comments?safeList(comments.results).map(c=>({text:text(c.rich_text),date:typeof c.created_time==='string'?c.created_time.slice(0,10):''})).filter(c=>c.text):null,
-    files:children?fileNames(page,blocks):null,
+    fields:status.fields==='unavailable'?null:fields.slice(0,40).map(x=>({label:x.label.slice(0,180),value:clipped(x.value)})),
+    notes:notes?.map(clipped)??null,
+    comments:commentsList?.map(c=>({...c,text:clipped(c.text)}))??null,
+    files:status.files==='unavailable'?null:files.slice(0,30).map(x=>x.slice(0,200)),
     view:view&&typeof view.name==='string'?{name:view.name.slice(0,120),type:typeof view.type==='string'?view.type.slice(0,40):''}:null,
-    partial:Boolean(children?.has_more||comments?.has_more||blocks.some(b=>b.has_children))});
+    status});
   }catch{return response(502,{error:"Couldn't verify the connection right now. Try again."});}
  };
 }
