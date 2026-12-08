@@ -545,10 +545,11 @@ function renderNotionPilot(host,p,token){
  const load=el('button','Check Notion');load.type='button';
  const message=el('p',null,'muted');message.setAttribute('role','status');
  const result=el('div');
- const list=(label,items,format)=> {
+ const list=(label,items,format,coverage)=> {
   const heading=el('h4',label);result.append(heading);
   if(items===null){result.append(el('p','Not available in this check.','muted'));return;}
-  if(!items?.length){result.append(el('p','None returned.','muted'));return;}
+  if(coverage==='partial')result.append(el('p','Partial results. Open Notion for the full record.','muted'));
+  if(!items?.length){result.append(el('p','None returned in this check.','muted'));return;}
   const ul=el('ul');for(const item of items)ul.append(el('li',format(item)));result.append(ul);
  };
  load.addEventListener('click',async()=>{
@@ -560,12 +561,16 @@ function renderNotionPilot(host,p,token){
    if(!report.isConnected||token!==currentToken())return;
    if(!r.ok){message.textContent=data.error||'Could not check Notion.';return;}
    message.textContent='Read from Notion. No changes made.';
-   if(data.view)result.append(el('p','Notion view: '+data.view.name+' ('+data.view.type+')','muted'));
-   list('Live project fields',data.fields,x=>x.label+': '+x.value);
-   list('Page notes',data.notes,String);
-   list('Comments returned by Notion',data.comments,x=>(x.date?x.date+' · ':'')+x.text);
-   list('File names · Open originals in Notion',data.files,String);
-   if(data.partial)result.append(el('p','This check does not include every page block or comment.','muted'));
+   if(data.view)result.append(el('p','Saved view reference only: '+data.view.name+' ('+data.view.type+')','muted'));
+   list('Live project fields',data.fields,x=>x.label+': '+x.value,data.status?.fields);
+   list('Top-level page notes',data.notes,String,data.status?.notes);
+   list('Unresolved page comments from Notion',data.comments,x=>{
+    if(!x.date)return x.text;
+    const time=new Date(x.date);
+    return (Number.isNaN(time.getTime())?x.date:new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(time))+' · '+x.text;
+   },data.status?.comments);
+   result.append(el('p','Resolved comments and comments on individual blocks aren’t included.','muted'));
+   list('File names · Open originals in Notion',data.files,String,data.status?.files);
    if(/^https:\/\/www\.notion\.so\/[\da-f]{32}$/.test(data.url)){
     const a=el('a','Open original in Notion');a.href=data.url;a.target='_blank';a.rel='noopener noreferrer';result.append(a);
    }
