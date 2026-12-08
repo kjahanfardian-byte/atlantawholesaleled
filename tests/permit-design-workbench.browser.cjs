@@ -9,7 +9,7 @@ const path=require('node:path');
   const page=await b.newPage({viewport:{width,height:920}});
   page.on('pageerror',e=>console.error('PAGE',e.message));page.setDefaultTimeout(4500);
   const origin='https://atlantawholesaleled.com';
-  const p={project:'1234567890abcdef1234567890abcdef',title:'Sample Market',stage:'Awaiting Permit',deposit:'Not recorded',sites:[{id:'city',authority:'Example City',name:'Example City',applicationIds:[]},{id:'county',authority:'Example County',name:'Example County',applicationIds:[]}],events:[],rows:[{category:'Sign Design (Sizing)',complete:'5 × 10',pending:''}],refs:[],check:[]};
+  const p={project:'1234567890abcdef1234567890abcdef',title:'J&J Sample Market',stage:'Awaiting Permit',deposit:'Not recorded',sites:[{id:'city',authority:'Example City',name:'Example City',applicationIds:[]},{id:'county',authority:'Example County',name:'Example County',applicationIds:[]}],events:[],rows:[{category:'Sign Design (Sizing)',complete:'5 × 10',pending:''}],refs:[],check:[]};
   await page.addInitScript(()=>{
    localStorage.setItem('awl_session',JSON.stringify({token:'fictional'}));
    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.fixtureClipboard=text;}}});
@@ -24,15 +24,25 @@ const path=require('node:path');
    if(u.pathname==='/permit-design.js')return r.fulfill({contentType:'text/javascript',body:"window.PDFLib={};window.fontkit={};window.AwlPermitDesign={generate:async data=>{if(window.failPDF)throw Error('Fixture rendering error');window.fixturePDF=data;return new Uint8Array([37,80,68,70]);}};"});
    if(u.pathname.endsWith('.js')&&u.origin===origin)return r.fulfill({contentType:'text/javascript',body:''});
    if(u.pathname.endsWith('/awl-permits'))return r.fulfill({headers,json:{projects:[p,{...p,project:'2234567890abcdef1234567890abcdff',address:'200 Sample Ave',sites:[{name:'Second site',address:'200 Sample Ave',applicationIds:[]}]}]}});
+   if(u.pathname.endsWith('/permits-notion-pilot')){
+    assert.deepEqual(req.postDataJSON(),{projectId:p.project,token:'fictional'});
+    return r.fulfill({json:{url:'https://www.notion.so/'+p.project,fields:[{label:'Status',value:'Fixture Notion status'}],notes:['Fixture notes'],comments:[{text:'Fixture comment',date:'2026-12-08'}],files:['Fixture.pdf'],partial:true}});
+   }
    if(u.pathname.endsWith('/awl-permit-tasks'))return r.fulfill({headers,status:503,json:{}});
    return r.abort();
   });
   await page.goto(origin+'/permits.html');
-  await page.getByRole('heading',{name:'Sample Market',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'J&J Sample Market',exact:true}).waitFor();
   await page.getByText('Project Status Board').click();
   assert.equal(await page.locator('.permit-status-board button').count(),2);
   assert.equal(await page.getByRole('table').getByText('5 × 10').count(),1);
   const design=page.locator('#permit-panel-design'),mid=page.locator('#permit-panel-overview'),out=page.locator('#permit-panel-outreach');
+  await mid.getByText('Notion · read-only pilot',{exact:true}).click();
+  await mid.getByRole('button',{name:'Check Notion'}).click();
+  await mid.getByText('Status: Fixture Notion status',{exact:true}).waitFor();
+  assert.equal(await mid.getByText('Fixture.pdf',{exact:true}).count(),1);
+  assert.equal(await mid.getByText('2026-12-08 · Fixture comment',{exact:true}).count(),1);
+  await mid.getByText('Notion · read-only pilot',{exact:true}).click();
   if(width>=1100){
    const [a,c,d]=await Promise.all([design.boundingBox(),mid.boundingBox(),out.boundingBox()]);
    assert.ok(a.x<c.x&&c.x<d.x&&c.width>a.width&&c.width>d.width);
@@ -57,7 +67,7 @@ const path=require('node:path');
    const [download]=await Promise.all([page.waitForEvent('download'),design.getByRole('link',{name:'Download PDF'}).click()]);
    const bytes=readFileSync(await download.path());
    assert.equal(bytes.subarray(0,4).toString(),'%PDF');assert.ok(bytes.length>1000);
-  }else assert.deepEqual(await page.evaluate(()=>window.fixturePDF),{project:'Sample Market',line1:'SAMPLE MARKET',line2:'GROCERY',color:'#fecc03',version:1});
+  }else assert.deepEqual(await page.evaluate(()=>window.fixturePDF),{project:'J&J Sample Market',line1:'SAMPLE MARKET',line2:'GROCERY',color:'#fecc03',version:1});
   if(!process.env.PERMIT_ASSETS){
    const pick=design.getByRole('combobox',{name:'Permit office'});
    await design.getByRole('button',{name:'Attach to draft'}).click();
@@ -89,7 +99,7 @@ const path=require('node:path');
   await brief.fill('Unsent follow-up');
   const search=page.getByRole('searchbox',{name:'Find a project'});
   const picker=page.getByRole('combobox',{name:'Project',exact:true});
-  await search.fill('Sample Market');
+  await search.fill('J&J Sample Market');
   assert.equal(await brief.inputValue(),'Unsent follow-up');
   assert.match(await design.locator('.permit-design-summary').textContent(),/GROCERY/);
   await picker.selectOption('1');
@@ -107,7 +117,7 @@ const path=require('node:path');
   if(width<1100){await page.getByRole('button',{name:'Permit Outreach →'}).click();assert.ok(await out.isVisible());}
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);assert.equal(overflow,false);
   await page.reload();
-  await page.getByRole('heading',{name:'Sample Market',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'J&J Sample Market',exact:true}).waitFor();
   if(width<1100)await page.getByRole('button',{name:'← Design & PDF'}).click();
   assert.equal(await brief.inputValue(),'');
   assert.equal(await design.getByRole('button',{name:'Generate PDF'}).isVisible(),false);
@@ -115,7 +125,7 @@ const path=require('node:path');
   await page.evaluate(()=>{localStorage.removeItem('awl_session');window.dispatchEvent(new StorageEvent('storage',{key:'awl_session'}));});
   await page.getByText('Sign in to Atlanta Wholesale LED’s Staff workspace, then open Permits.').waitFor();
   await page.evaluate(()=>{localStorage.setItem('awl_session',JSON.stringify({token:'next-fixture-session'}));window.dispatchEvent(new StorageEvent('storage',{key:'awl_session'}));});
-  await page.getByRole('heading',{name:'Sample Market',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'J&J Sample Market',exact:true}).waitFor();
   if(width<1100)await page.getByRole('button',{name:'← Design & PDF'}).click();
   assert.equal(await brief.inputValue(),'');
   await page.close();
@@ -123,3 +133,4 @@ const path=require('node:path');
  console.log('PASS: desktop three-panel layout, mobile tabs, status board, project table, missing/ambiguous rows, per-project navigation, reset on refresh/sign-out, PDF handoff; fictional projects; real PDF assets when PERMIT_ASSETS is set');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
+
