@@ -26,7 +26,7 @@ const path=require('node:path');
    if(u.pathname.endsWith('/awl-permits'))return r.fulfill({headers,json:{projects:[p,{...p,project:'2234567890abcdef1234567890abcdff',address:'200 Sample Ave',sites:[{name:'Second site',address:'200 Sample Ave',applicationIds:[]}]}]}});
    if(u.pathname.endsWith('/permits-notion-pilot')){
     assert.deepEqual(req.postDataJSON(),{projectId:p.project,token:'fictional'});
-    return r.fulfill({json:{url:'https://www.notion.so/'+p.project,fields:[{label:'Status',value:'Fixture Notion status'}],notes:['Fixture notes'],comments:[{text:'Fixture comment',date:'2026-12-08'}],files:['Fixture.pdf'],partial:true}});
+    return r.fulfill({json:{url:'https://www.notion.so/'+p.project,fields:[{label:'Status',value:'Fixture Notion status'}],notes:null,comments:[{text:'Fixture comment',date:'2026-12-08T01:14:00Z'}],files:['Fixture.pdf'],status:{notes:'unavailable',comments:'checked',files:'partial'}}});
    }
    if(u.pathname.endsWith('/awl-permit-tasks'))return r.fulfill({headers,status:503,json:{}});
    return r.abort();
@@ -41,7 +41,9 @@ const path=require('node:path');
   await mid.getByRole('button',{name:'Check Notion'}).click();
   await mid.getByText('Status: Fixture Notion status',{exact:true}).waitFor();
   assert.equal(await mid.getByText('Fixture.pdf',{exact:true}).count(),1);
-  assert.equal(await mid.getByText('2026-12-08 · Fixture comment',{exact:true}).count(),1);
+  assert.equal(await mid.getByText(/1:14:00.* · Fixture comment/).count(),1);
+  assert.equal(await mid.getByText('Not available in this check.',{exact:true}).count(),1);
+  assert.equal(await mid.getByText('Partial results. Open Notion for the full record.',{exact:true}).count(),1);
   await mid.getByText('Notion · read-only pilot',{exact:true}).click();
   if(width>=1100){
    const [a,c,d]=await Promise.all([design.boundingBox(),mid.boundingBox(),out.boundingBox()]);
