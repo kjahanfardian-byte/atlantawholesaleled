@@ -5,7 +5,7 @@ const path=require('node:path');
 (async()=>{
  const b=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
  try {
- for (const width of [1360,390]) {
+ for (const width of [1920,1360,1100,390,320]) {
   const page=await b.newPage({viewport:{width,height:920}});
   page.on('pageerror',e=>console.error('PAGE',e.message));page.setDefaultTimeout(4500);
   const origin='https://atlantawholesaleled.com';
@@ -30,7 +30,16 @@ const path=require('node:path');
   assert.equal(await page.getByRole('button',{name:'Sample Market',exact:true}).count(),1);
   assert.equal(await page.getByRole('table').getByText('5 × 10').count(),1);
   const design=page.locator('#permit-panel-design'),mid=page.locator('#permit-panel-overview'),out=page.locator('#permit-panel-outreach');
-  if(width>1100){const [a,c,d]=await Promise.all([design.boundingBox(),mid.boundingBox(),out.boundingBox()]);assert.ok(a.x<c.x&&c.x<d.x);}
+  if(width>=1100){
+   const [a,c,d]=await Promise.all([design.boundingBox(),mid.boundingBox(),out.boundingBox()]);
+   assert.ok(a.x<c.x&&c.x<d.x&&c.width>a.width&&c.width>d.width);
+   assert.ok(a.x<25&&width-(d.x+d.width)<25&&920-(d.y+d.height)<20);
+   assert.equal(a.height,c.height);assert.equal(c.height,d.height);
+   assert.equal(await mid.evaluate(n=>getComputedStyle(n).overflowY),'auto');
+   await page.getByRole('button',{name:'← Design & PDF'}).click();
+   assert.ok(!(await design.isVisible())&&(await mid.boundingBox()).width>c.width);
+   await page.getByRole('button',{name:'← Design & PDF'}).click();
+  }
   else {assert.ok(!(await design.isVisible())&&!(await out.isVisible()));await page.getByRole('button',{name:'← Design & PDF'}).click();}
   const brief=design.getByRole('textbox',{name:'Describe the sign'});
   await brief.fill('Letters: SAMPLE MARKET\nFace color: yellow');
