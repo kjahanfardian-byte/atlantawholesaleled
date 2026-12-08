@@ -367,7 +367,8 @@ function renderWorkspace(list){
  const searchLabel=el('label',null,'permit-project-pick');const search=el('input');search.type='search';search.maxLength=120;search.placeholder='Project or address';
  searchLabel.append(el('span','Find a project'),search);
  const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));const select=el('select');picker.append(select);
- const job=el('div');projects.append(searchLabel,picker,job);
+ const toolbar=el('div',null,'permit-selector-bar');toolbar.append(searchLabel,picker);
+ const job=el('div',null,'permit-job');projects.append(toolbar,job);
  const options=list.map((p,i)=>{
   const address=(p.sites||[]).find(s=>s.address)?.address||'';
   const ref=p.project?String(p.project).slice(-8):String(i+1);
@@ -490,7 +491,7 @@ function render(source,job,initialPanel='overview',projectBoard=null) {
   const order=[['design','← Design & PDF'],['overview','Project'],['activity','Activity'],['outreach','Permit Outreach →']];
   for(const [key,title] of order){
    const button=el('button',title);button.type='button';buttons[key]=button;nav.append(button);
-   sections[key]=el('section',null,'permit-job-panel workbench-'+key);sections[key].setAttribute('aria-label',title.replace(/[←→]/g,'').trim());
+   sections[key]=el('section',null,'permit-job-panel workbench-'+key);sections[key].setAttribute('aria-label',title.replace(/[←→]/g,'').trim());sections[key].tabIndex=0;
    const id='permit-panel-'+key;sections[key].id=id;button.setAttribute('aria-controls',id);
    button.addEventListener('click',()=>{if(wide.matches){if(key in open)open[key]=!open[key];else center=key;mobile=key;}else{mobile=mobile===key&&(key in open)?center:key;if(!(key in open))center=key;else open[key]=mobile===key;}draw();});
   }
