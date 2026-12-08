@@ -175,22 +175,24 @@ function permitBriefInputs(text){
  for(const key of conflict)delete fields[key];
  return {fields,conflict};
 }
-function renderTemplatePDF(host,p){
+function renderTemplatePDF(host,p,draft){
  const token=currentToken(),key=p.project||p.title;
  const transcript=el('div',null,'permit-design-thread');
  transcript.setAttribute('aria-live','polite');
  const greeting=el('p','Describe the sign or paste the wording from your brief. I’ll show a row for any details the PDF still needs.','permit-design-assistant');
- transcript.append(greeting);
+ if(draft.sent)transcript.append(el('p',draft.sent,'permit-design-user'),el('p',draft.reply,'permit-design-assistant'));
+ else transcript.append(greeting);
  const note=el('p','Monument sign concept only. Not an engineered or permit-ready drawing. Briefs stay in this tab; no AI service is connected.','muted');
- const prompt=el('textarea');prompt.rows=3;prompt.maxLength=4000;prompt.placeholder='Describe the sign…';prompt.setAttribute('aria-label','Describe the sign');
+ const prompt=el('textarea');prompt.rows=3;prompt.maxLength=4000;prompt.placeholder='Describe the sign…';prompt.setAttribute('aria-label','Describe the sign');prompt.value=draft.prompt||'';
+ prompt.addEventListener('input',()=>{draft.prompt=prompt.value;});
  const example=el('p','To fill rows automatically: use Line 1:, Line 2:, and Face color: on separate lines.','muted');
  const briefForm=el('form',null,'permit-design-composer');
  const submitBrief=el('button','↑');submitBrief.type='submit';submitBrief.setAttribute('aria-label','Use sign brief');briefForm.append(prompt,submitBrief);
- const form=el('form',null,'permit-pdf-form permit-design-fields');form.hidden=true;
+ const form=el('form',null,'permit-pdf-form permit-design-fields');form.hidden=!draft.sent;
  const msg=el('p',null,'muted');msg.setAttribute('role','status');
- const rows={}, inputs={}, values={project:String(p.title||'').slice(0,58),line1:'',line2:'',color:''};
+ const rows={}, inputs={}, values={project:String(p.title||'').slice(0,58),line1:'',line2:'',color:'',...draft.values};
  const field=(key,label,max,type='text')=>{
-  const wrap=el('label',label),input=el('input');input.type=type;input.value=type==='color'?'#fecc03':values[key];input.maxLength=max;input.required=true;wrap.append(input);form.append(wrap);rows[key]=wrap;inputs[key]=input;return input;
+  const wrap=el('label',label),input=el('input');input.type=type;input.value=draft.raw?.[key]??(type==='color'?'#fecc03':values[key]);input.maxLength=max;input.required=true;wrap.append(input);form.append(wrap);rows[key]=wrap;inputs[key]=input;return input;
  };
  const heading=el('h3','Design assistant');host.append(heading,note,transcript,briefForm,example);
  field('project','Project name',58);
@@ -203,7 +205,8 @@ function renderTemplatePDF(host,p){
  const button=el('button','Generate PDF');button.type='submit';form.append(review,edit,button);
  const result=el('div',null,'permit-pdf-result');
  host.append(form,msg,result);
- let revision=0, active=false, showAll=false;
+ let revision=0, active=false, showAll=!!draft.showAll;
+ const remember=()=>{draft.prompt=prompt.value;draft.values={...values};draft.raw=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.value]));draft.showAll=showAll;};
  const ready=key=>Boolean(values[key]);
  const sync=(updateRows=false)=>{
   const missing=Object.keys(rows).filter(k=>!ready(k));
@@ -220,16 +223,17 @@ function renderTemplatePDF(host,p){
   const {fields,conflict}=permitBriefInputs(text);
   for(const key of conflict){values[key]='';if(key!=='color')inputs[key].value='';}
   for(const key of Object.keys(fields)){values[key]=fields[key];inputs[key].value=fields[key];}
-  transcript.replaceChildren(el('p',text,'permit-design-user'),el('p',conflict.size?'A detail was ambiguous or unsupported. Confirm it below.':'Review the extracted details and fill any open rows below. This template uses two lines of lettering.','permit-design-assistant'));
-  prompt.value='';form.hidden=false;showAll=false;invalidate();sync(true);
+  draft.sent=text;draft.reply=conflict.size?'A detail was ambiguous or unsupported. Confirm it below.':'Review the extracted details and fill any open rows below. This template uses two lines of lettering.';
+  transcript.replaceChildren(el('p',draft.sent,'permit-design-user'),el('p',draft.reply,'permit-design-assistant'));
+  prompt.value='';form.hidden=false;showAll=false;invalidate();remember();sync(true);
   (inputs[Object.keys(rows).find(k=>!ready(k))]||button).focus();
  });
  for(const key of ['project','line1','line2']){
-  inputs[key].addEventListener('input',()=>{const v=inputs[key].value.trim();values[key]=/^[ -~]+$/.test(v)&&v.length<=inputs[key].maxLength?v:'';invalidate();sync();});
+  inputs[key].addEventListener('input',()=>{const v=inputs[key].value.trim();values[key]=/^[ -~]+$/.test(v)&&v.length<=inputs[key].maxLength?v:'';invalidate();remember();sync();});
  }
- color.addEventListener('input',()=>{values.color=color.value;invalidate();sync();});
- colorConfirm.addEventListener('click',()=>{values.color=color.value;invalidate();sync();button.focus();});
- edit.addEventListener('click',()=>{showAll=!showAll;sync(true);});
+ color.addEventListener('input',()=>{values.color=color.value;invalidate();remember();sync();});
+ colorConfirm.addEventListener('click',()=>{values.color=color.value;invalidate();remember();sync();button.focus();});
+ edit.addEventListener('click',()=>{showAll=!showAll;remember();sync(true);});
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(active||!Object.keys(values).every(ready)||token!==currentToken())return;
   const at=++revision;
@@ -273,9 +277,10 @@ function renderTemplatePDF(host,p){
   }catch(error){if(at===revision&&token===currentToken())msg.textContent=error instanceof Error?error.message:'Could not generate the PDF.';}
   finally{active=false;sync();}
  });
+ sync(true);
 }
 
-function renderDesign(p,host){
+function renderDesign(p,host,draft){
  host.append(el('h3','Design & files'),el('p','Preview the job’s design images and supporting PDFs. Shared originals open after staff sign-in. If an original is still missing, you can preview your local copy.','muted'));
  const key=p.project||p.title;
  if(!localPermitFiles.has(key))localPermitFiles.set(key,new Map());
@@ -348,7 +353,7 @@ function renderDesign(p,host){
   pick.value='';show();
   info.textContent=added+' matched for preview.'+(skipped?' '+skipped+' skipped. Files must match an original filename and be JPG, PNG, WebP, GIF or PDF, 20 MB or less.':'');
  });
- const generator=el('section',null,'card');renderTemplatePDF(generator,p);host.append(generator,label,note,info,gallery);
+ const generator=el('section',null,'card');renderTemplatePDF(generator,p,draft);host.append(generator,label,note,info,gallery);
  host.activate=async()=>{
   if(loadStarted||!p.project||!token)return;loadStarted=true;
   try{
@@ -401,11 +406,15 @@ function renderWorkspace(list){
   details.append(board);
   return details;
  }
+ let shownProject=null;
  function show(){
+  const next=select.value!==''?list[Number(select.value)]:null;
+  const board=job.querySelector('.permit-status-board')?.closest('details');
+  if(next&&next===shownProject&&board){const replacement=buildBoard();replacement.open=board.open;board.replaceWith(replacement);return;}
+  shownProject=next;
   job.replaceChildren();
   if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}
-  const p=select.value!==''?list[Number(select.value)]:null;
-  if(p)render(p,job,'overview',buildBoard);
+  if(next)render(next,job,'overview',buildBoard);
   else job.append(el('p','No matching projects. Try a shorter search.','muted'));
  }
  function filter(){
@@ -478,6 +487,8 @@ function renderChecklist(host,p){
  current=fallback;show(current);if(p.project&&token)act('list');
 }
 
+// Key by the exact source record, not title. A fresh authorized list gets fresh records.
+const designBriefsByRecord=new WeakMap();
 let permitResizeCleanup=null;
 function render(source,job,initialPanel='overview',projectBoard=null) {
   const token=currentToken();
@@ -570,7 +581,8 @@ function render(source,job,initialPanel='overview',projectBoard=null) {
   const fileList=el('ul');for(const ref of p.refs||[])fileList.append(el('li',getFileName(ref.path)));
   const goDesign=el('button','Open in Design & PDF');goDesign.type='button';goDesign.addEventListener('click',()=>{open.design=true;mobile='design';draw();buttons.design.focus();});
   refs.append(fileList,goDesign);sections.overview.append(refs);
-  renderDesign(p,sections.design);
+  if(!designBriefsByRecord.has(source))designBriefsByRecord.set(source,{});
+  renderDesign(p,sections.design,designBriefsByRecord.get(source));
 }
 function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token;}catch{return null;}}
 let request=0;
