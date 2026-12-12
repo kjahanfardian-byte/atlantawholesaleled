@@ -8,16 +8,36 @@ const previewLimit=2000;
 const fullText=parts=>Array.isArray(parts)?parts.map(part=>part?.plain_text??'').join(''):'';
 const clipped=value=>value.length>previewLimit?value.slice(0,previewLimit-1)+'…':value;
 const safeList = value => Array.isArray(value) ? value : [];
-function fieldValue(property){
+function fieldValue(label,property){
  const value=property?.[property.type];
  switch(property?.type){
   case 'status':case 'select':return value?.name;
   case 'title':case 'rich_text':return fullText(value);
   case 'number':case 'checkbox':return value == null ? '' : String(value);
-  case 'date':return value?.start;
+  case 'date':return [value?.start,value?.end].filter(v=>typeof v==='string'&&v.length).join(' to ');
+  case 'last_edited_time':
+   return label==='Last edited time'&&typeof value==='string'&&Number.isFinite(Date.parse(value))?value:'';
   case 'multi_select':return safeList(value).map(v=>v.name).join(', ');
   default:return '';
  }
+}
+function fieldPreview(properties){
+ if(!properties||typeof properties!=='object'||Array.isArray(properties))return {fields:null,status:'unavailable'};
+ const rows=[];
+ let partial=false;
+ for(const [label,prop] of Object.entries(properties)){
+  if(prop?.type==='files')continue; // Covered separately by the file preview.
+  if(!prop||typeof prop.type!=='string'||!Object.hasOwn(prop,prop.type)){partial=true;continue;}
+  const raw=prop[prop.type];
+  const value=fieldValue(label,prop);
+  const populated=Array.isArray(raw)?raw.length>0:raw!=null&&raw!=='';
+  if(prop.has_more===true||(!value&&populated))partial=true;
+  if(typeof value==='string'&&value.length){
+   if(value.length>previewLimit||label.length>180)partial=true;
+   rows.push({label:label.slice(0,180),value:clipped(value)});
+  }
+ }
+ return {fields:rows.slice(0,40),status:partial||rows.length>40?'partial':'checked'};
 }
 function fileNames(page, blocks){
  const props=Object.values(page.properties??{}).flatMap(p=>p.type==='files'?safeList(p.files).map(f=>f?.name):[]);
@@ -62,18 +82,18 @@ export function makeHandler({env, request}) {
    const commentsList=Array.isArray(comments?.results)?comments.results.map(c=>({
     text:fullText(c.rich_text),date:typeof c.created_time==='string'?c.created_time:''
    })).filter(c=>c.text):null;
-   const fields=Object.entries(page.properties??{}).map(([label,value])=>({label,value:fieldValue(value)})).filter(x=>typeof x.value==='string'&&x.value.length);
+   const fields=fieldPreview(page.properties);
    const files=fileNames(page,blocks??[]);
    const nested=blocks?.some(b=>b.has_children);
    const blockScopeIncomplete=!blocks||nested||children.has_more;
    const status={
-    fields:!page.properties?'unavailable':fields.length>40||fields.some(x=>x.value.length>previewLimit||x.label.length>180)?'partial':'checked',
+    fields:fields.status,
     notes:!blocks?'unavailable':blockScopeIncomplete||notes.some(x=>x.length>previewLimit)?'partial':'checked',
     comments:!commentsList?'unavailable':comments.has_more||commentsList.some(x=>x.text.length>previewLimit)?'partial':'checked',
     files:!blocks&&!files.length?'unavailable':blockScopeIncomplete||files.length>30||files.some(x=>x.length>200)?'partial':'checked'
    };
    return response(200,{url:'https://www.notion.so/'+pilot,
-    fields:status.fields==='unavailable'?null:fields.slice(0,40).map(x=>({label:x.label.slice(0,180),value:clipped(x.value)})),
+    fields:fields.fields,
     notes:notes?.map(clipped)??null,
     comments:commentsList?.map(c=>({...c,text:clipped(c.text)}))??null,
     files:status.files==='unavailable'?null:files.slice(0,30).map(x=>x.slice(0,200)),
