@@ -1250,10 +1250,14 @@ CATS.forEach((c, i) => tools.insertBefore(chip(c, i), search));
 tools.insertBefore(buildToggle, search);
 search.classList.remove("search"); search.classList.add("search"); search.style.marginLeft = "0";
 
+function catalogText(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 function imageFor(p, i, which = 0) {
   const key = p.photos && p.photos[which] ? p.photos[which][1] : null;
   const src = (p.live && key) ? photoSrc(key) : (p.img || (key && photoSrc(key)));
-  if (src) return `<img src="${src}" alt="${p.name}" loading="lazy" onerror="imgFail(this, ${p.cat})">`;
+  if (src) return `<img src="${src}" alt="${catalogText(p.name)}" loading="lazy" onerror="imgFail(this, ${p.cat})">`;
   return SIL[p.cat];
 }
 
@@ -1264,7 +1268,7 @@ function render() {
     (!term || (p.name + " " + p.key.join(" ") + " " + CATS[p.cat]).toLowerCase().includes(term))
   );
   grid.innerHTML = list.map(({ p, i }) => `
-    <button class="card" type="button" data-i="${i}" aria-label="${p.name}, ${selecting ? "select for catalog" : "view details"}"${selecting ? ` aria-pressed="${selected.has(i)}"` : ""}>
+    <button class="card" type="button" data-i="${i}" aria-label="${catalogText(p.name)}, ${selecting ? "select for catalog" : "view details"}"${selecting ? ` aria-pressed="${selected.has(i)}"` : ""}>
       <span class="check" aria-hidden="true"></span>
       <div class="ph">${imageFor(p, i)}</div>
       <div class="body">
