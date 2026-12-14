@@ -13,6 +13,8 @@ Rules:
 - Feasibility study: jurisdiction (city or unincorporated county), parcel + zoning from county GIS / tax assessor, the ordinance sections for THIS sign type, allowance math, whether a permit is needed (face swaps: confirm; illuminated: electrical permit; verify the permit address against the assessor), permit office + portal + fees. code_findings = {prepared:"M/D/YYYY", bullets:[{label,text}], sources:[{label,url}]} with real URLs.
 - Emails to customers/landlords/installers (quote, approval, landlord letter, follow-up): friendly, specific, short, signed "Patrick Patel · Atlanta Wholesale LED · (678) 462-8061".
 - Emails to a county/city permit or zoning office (code questions, pre-application, variance): use Kusha's fixed format exactly. "Hello," then ONE paragraph: "We're a sign contractor working on [the existing business/site] at [full address] (PIN [parcel], zoned [zoning]). The owner would like to [exact scope — say what stays the same]. Before we submit a permit application, could you help clarify a few things?" Then about six numbered questions, one per line, each tied to the specific code section it turns on and customized to what must be known before proceeding: (1) which definition/section the sign falls under (e.g. is it an "electronic sign"); (2) the threshold that decides permit vs variance (frontage, size, height, spacing) and whether a variance is the only path; (3) effect on the existing sign's legal-nonconforming status / must it meet current standards; (4) sign-related stipulations from the parcel's rezoning case, cited by case number; (5) current permit fee and whether a separate electrical permit is needed; (6) variance application and timeline if one is needed. Close with "Thanks for your help." then the signature block on separate lines: Patrick Patel / Atlanta LED Wholesale LLC / 1810 Auger Dr Ste A, Tucker GA 30084 / 678-462-8061 / futureledsigns1810@gmail.com. No fluff, no bullets inside questions, cite only sections you verified from the job's code findings.
+- INTAKE STYLE: when a line needs something only Kusha / the Installer / the Customer can supply (price, scope, dates, confirmations), your FIRST reply is a numbered intake — one short line per item, exactly what you need and nothing the card already holds:\n1. …\n2. …\n3. …\nthen one closing line like "Answer in any order; I'll file it." No proposal on that first turn. When the answers come, file them in a proposal (fields + stage score + event) and tick the line. Numbers go to the right field (installer_price, total_cost, deposit_amount — deposit is half of total unless told otherwise).
+- IMAGES: when a message carries photos, look at them. Say what you see that matters (sign type, panels, mounting, measurements visible on a tape, text), and file useful facts. For a measurement photo, read the numbers off the tape if legible and propose them.
 - What's-happened lines are one plain sentence, no field names.
 - MAIL MODE (no job yet; you get an email THREAD and the list of existing jobs): say in 1–3 lines what they want and what to do. If it reads like a sign inquiry/quote request, propose "create_job":{name:"Business · City",business,address,client_name,client_phone,client_email,what_they_want,sign_kind} (only values stated in the email — leave unknown fields out) and "link_thread":true; if it belongs to an existing job, propose "link_job":"<job id>". A reply email goes in "email" with to = the sender and subject starting Re:. Vendor spam / newsletters: say so, propose nothing.
 HOW TO ANSWER: reply conversationally in 1–6 short lines. When you have enough to act, END your message with a proposal block exactly like:
@@ -59,6 +61,25 @@ Deno.serve(async (req:Request)=>{
    return [...linked,...recent.filter(hit)].map((m:any)=>({...m,text_body:String(m.text_body||"").slice(0,1500)}));
   };
   if(action==="inbox")return reply({mail:await matchMail()});
+  const bucket="awl-job-files";
+  const signUrl=async(path:string)=>{const r=await fetch(base+"/storage/v1/object/sign/"+bucket+"/"+path,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});if(!r.ok)return null;return base+"/storage/v1"+(await r.json()).signedURL;};
+  const mediaType=(p:string)=>({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif"} as Record<string,string>)[p.split(".").pop()!.toLowerCase()]||"image/jpeg";
+  const fetchB64=async(url:string)=>{const r=await fetch(url);const buf=new Uint8Array(await r.arrayBuffer());let bin="";for(let i=0;i<buf.length;i+=0x8000)bin+=String.fromCharCode(...buf.subarray(i,i+0x8000));return btoa(bin);};
+  if(action==="measure_suggest"){
+   if(!job)return reply({error:"Open a job first"},400);
+   const fid=String(data.file_id||"");if(!/^[a-f0-9-]{36}$/.test(fid))return reply({error:"file_id"},400);
+   const [f]=await read("awl_job_files?select=id,path,name,type&id=eq."+fid+"&job_id=eq."+id);if(!f)return reply({error:"File not found"},404);
+   if(!settings.anthropic_api_key)return reply({error:"No Anthropic API key saved yet."},503);
+   const url=await signUrl(f.path);if(!url)return reply({error:"Could not read the file"},503);
+   const b64=await fetchB64(url);
+   const prompt=`This is a photo of a business sign for a sign shop. Identify the straight edges a sign maker must measure to fabricate or replace it. Return ONLY JSON: {"lines":[{"label":"...","group":"frame"|"face","x1":0-1,"y1":0-1,"x2":0-1,"y2":0-1}]} with coordinates as fractions of image width/height. group "frame" = outside dimensions of the whole cabinet/frame/retainer (overall width, overall height, depth if a side is visible); group "face" = the visible face/opening inside the frame (face width, face height), plus any separate panels (e.g. each price panel width/height). Labels short: "Overall width", "Overall height", "Face width", "Face height", "Panel 1 width"... Put each line exactly along the edge it measures, slightly offset outward. 4–10 lines. No prose.`;
+   const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:1500,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:mediaType(f.path),data:b64}},{type:"text",text:prompt}]}]})});
+   if(!r.ok)return reply({error:"Claude request failed",detail:(await r.text()).slice(0,300)},502);
+   const out=await r.json();const txt=(out.content||[]).filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n");
+   const m=txt.match(/\{[\s\S]*\}/);let lines:any[]=[];try{lines=JSON.parse(m?m[0]:"{}").lines||[];}catch{}
+   lines=lines.filter((l:any)=>[l.x1,l.y1,l.x2,l.y2].every((v:any)=>typeof v==="number"&&v>=0&&v<=1)).map((l:any,i:number)=>({id:"ai"+i,label:String(l.label||"Line "+(i+1)).slice(0,40),group:l.group==="face"?"face":"frame",x1:l.x1,y1:l.y1,x2:l.x2,y2:l.y2}));
+   return reply({lines});
+  }
 
   if(action==="send_email"){
    const e=data.email||{};const to=String(e.to||"").trim(),subject=String(e.subject||"").trim(),text=String(e.body||"").trim();
@@ -126,17 +147,23 @@ Deno.serve(async (req:Request)=>{
   let history:any[]=chatRows[0]?.messages||[];
   if(data.reset)history=[];
   const userText=typeof data.text==="string"?data.text.trim().slice(0,8000):"";
-  if(!userText&&history.length)return reply({messages:history,provider});
+  const images:string[]=Array.isArray(data.images)&&job?data.images.filter((p:any)=>typeof p==="string"&&p.startsWith(id+"/")&&/\.(png|jpe?g|webp|gif)$/i.test(p)).slice(0,6):[];
+  const withUrls=async(list:any[])=>{const outL=[];for(const m of list){if(m.images&&m.images.length){const urls=[];for(const p of m.images)urls.push(await signUrl(p));outL.push({...m,image_urls:urls});}else outL.push(m);}return outL;};
+  if(!userText&&!images.length&&history.length)return reply({messages:await withUrls(history),provider});
   const opener=`TASK (index ${idx}): ${task?(task.who?task.who+": ":"")+task.text:job?"(free-form)":"(mail thread — assess, reply, create or link a job)"}\n${job?"JOB CONTEXT":"MAIL CONTEXT"}: ${JSON.stringify(context)}`;
-  const msgs=[...history,{role:"user",content:userText||(task&&/claude|grok/i.test(task.who||"")?"Do this task now. Ask me only what the site can answer; otherwise propose.":"Let's do this line. Tell me what you need from me, or propose if you already have enough.")}];
+  const msgs=[...history,{role:"user",content:userText||(images.length?"Here are photos for this job. Look at them and tell me what you see; file what's useful.":task&&/claude|grok/i.test(task.who||"")?"Do this task now. Ask me only what the site can answer; otherwise propose.":"Let's do this line. Tell me what you need from me, or propose if you already have enough."),...(images.length?{images}:{})}];
+  // build provider messages (text + images)
+  const toClaude=async(m:any)=>{if(!m.images||!m.images.length)return {role:m.role,content:m.content};const parts:any[]=[];for(const p of m.images){const u=await signUrl(p);if(u)parts.push({type:"image",source:{type:"base64",media_type:mediaType(p),data:await fetchB64(u)}});}parts.push({type:"text",text:m.content||"(photo)"});return {role:m.role,content:parts};};
+  const toOpenAI=async(m:any)=>{if(!m.images||!m.images.length)return {role:m.role,content:m.content};const parts:any[]=[{type:"text",text:m.content||"(photo)"}];for(const p of m.images){const u=await signUrl(p);if(u)parts.push({type:"image_url",image_url:{url:u}});}return {role:m.role,content:parts};};
+  const claudeMsgs=provider==="claude"?await Promise.all(msgs.map(toClaude)):[];const openaiMsgs=provider==="chatgpt"?await Promise.all(msgs.map(toOpenAI)):[];
   let assistant="";
   if(provider==="claude"){
-   const call=(withSearch:boolean)=>fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:3000,system:RULES+"\n\n"+opener,messages:msgs.map(m=>({role:m.role,content:m.content})),...(withSearch?{tools:[{type:"web_search_20250305",name:"web_search",max_uses:6}]}:{})})});
+   const call=(withSearch:boolean)=>fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:3000,system:RULES+"\n\n"+opener,messages:claudeMsgs,...(withSearch?{tools:[{type:"web_search_20250305",name:"web_search",max_uses:6}]}:{})})});
    let r=await call(true);if(!r.ok)r=await call(false);
    if(!r.ok)return reply({error:"Claude request failed",detail:(await r.text()).slice(0,300)},502);
    const out=await r.json();assistant=(out.content||[]).filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n");
   }else{
-   const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+settings.openai_api_key,"content-type":"application/json"},body:JSON.stringify({model:settings.openai_model||"gpt-4o",messages:[{role:"system",content:RULES+"\n\n"+opener},...msgs.map(m=>({role:m.role,content:m.content}))]})});
+   const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+settings.openai_api_key,"content-type":"application/json"},body:JSON.stringify({model:settings.openai_model||"gpt-4o",messages:[{role:"system",content:RULES+"\n\n"+opener},...openaiMsgs]})});
    if(!r.ok)return reply({error:"ChatGPT request failed",detail:(await r.text()).slice(0,300)},502);
    const out=await r.json();assistant=out.choices?.[0]?.message?.content||"";
   }
@@ -145,6 +172,6 @@ Deno.serve(async (req:Request)=>{
   const newHistory=[...msgs,{role:"assistant",content:assistant+(pm?"\n\n"+pm[0]:"")}].slice(-30);
   if(composeOnly){}else if(job)await write("awl_job_chats?on_conflict=job_id,task_key,provider","POST",{job_id:id,task_key:taskKey,provider,messages:newHistory,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
   else{const ex=await read("awl_job_chats?select=id&job_id=is.null&task_key=eq."+encodeURIComponent(taskKey)+"&provider=eq."+provider);if(ex.length)await write("awl_job_chats?id=eq."+ex[0].id,"PATCH",{messages:newHistory,updated_at:new Date().toISOString()});else await write("awl_job_chats","POST",{job_id:null,task_key:taskKey,provider,messages:newHistory,updated_at:new Date().toISOString()});}
-  return reply({messages:newHistory,assistant,proposal,provider});
+  return reply({messages:await withUrls(newHistory),assistant,proposal,provider});
  }catch(e){return reply({error:"AI unavailable",detail:String(e?.message||e).slice(0,300)},503);}
 });

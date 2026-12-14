@@ -85,7 +85,7 @@ function renderFiles(j){
  const c=el('div',null,'card');c.append(el('h2','Files'));const files=j.files||[];
  const signKinds=['render','before','measure','zone'];const signs=[...new Set(files.filter(f=>signKinds.includes(f.kind)).map(f=>f.sign_no||1))].sort();
  const rm=f=>{const x=el('span','remove','rm');x.addEventListener('click',async()=>{if(!window.confirm('Remove '+f.name+'?'))return;try{await api('file_delete',{file_id:f.id});await refresh();}catch(e){alert(e.message);}});return x;};
- if(signs.length){const g=el('div',null,'cols2');for(const n of signs){const col=el('div');col.append(el('h4','Sign '+n));files.filter(f=>signKinds.includes(f.kind)&&(f.sign_no||1)===n).sort((a,b)=>signKinds.indexOf(a.kind)-signKinds.indexOf(b.kind)).forEach(f=>{if(f.url&&f.type.startsWith('image/')){const a=el('a');a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';const img=el('img');img.src=f.url;img.alt=f.name;img.loading='lazy';a.append(img);col.append(a);}const cap=el('div',null,'hint');cap.append(document.createTextNode(kindName(f.kind)+' · '),rm(f));col.append(cap);});g.append(col);}c.append(g);}
+ if(signs.length){const g=el('div',null,'cols2');for(const n of signs){const col=el('div');col.append(el('h4','Sign '+n));files.filter(f=>signKinds.includes(f.kind)&&(f.sign_no||1)===n).sort((a,b)=>signKinds.indexOf(a.kind)-signKinds.indexOf(b.kind)).forEach(f=>{if(f.url&&f.type.startsWith('image/')){col.append(imageWrap(f.url,f.name,f.kind==='before'||f.kind==='measure'?[['📐 Measure',()=>openMeasure(j,f),'Mark the lines that need dimensions']]:null));}const cap=el('div',null,'hint');cap.append(document.createTextNode(kindName(f.kind)+' · '),rm(f));col.append(cap);});g.append(col);}c.append(g);}
  const docs=files.filter(f=>!signKinds.includes(f.kind));
  if(docs.length){c.append(el('h3','Documents'));const g=el('div',null,'docs');for(const f of docs){const d=el('div',null,'file');d.append(el('div',f.type==='application/pdf'?'PDF':'FILE','pdf'));const a=el('a',f.name);if(f.url){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';}d.append(a,el('small',kindName(f.kind)),rm(f));g.append(d);}c.append(g);}
  if(!files.length)c.append(el('p','No files yet.','mute'));
@@ -99,7 +99,7 @@ function renderFiles(j){
  c.addEventListener('drop',async e=>{e.preventDefault();depth=0;c.classList.remove('over');const list=[...(e.dataTransfer.files||[])].filter(f=>/\.(png|jpe?g|webp|gif|pdf|zip|svg)$/i.test(f.name));if(!list.length){msg.textContent='Drop photos, PDFs, zips or SVGs.';return;}await sendAll(list);});
  return c;
 }
-async function uploadFile(j,file,kind,sign){const s=await api('upload',{id:j.id,kind,name:file.name});const put=await fetch(s.put,{method:'PUT',body:file,headers:{'Content-Type':s.type,'x-upsert':'false'}});if(!put.ok)throw Error('Upload failed ('+put.status+')');await api('upload_done',{id:j.id,path:s.path,kind,name:file.name,size:file.size,sign_no:sign||null});}
+async function uploadFile(j,file,kind,sign,opts={}){const s=await api('upload',{id:j.id,kind,name:file.name});const put=await fetch(s.put,{method:'PUT',body:file,headers:{'Content-Type':s.type,'x-upsert':'false'}});if(!put.ok)throw Error('Upload failed ('+put.status+')');await api('upload_done',{id:j.id,path:s.path,kind,name:file.name,size:file.size,sign_no:sign||null,event:opts.event});return s.path;}
 function renderLog(j){
  const c=el('div',null,'card');c.append(el('h2',"What's happened"));const ul=el('ul',null,'log');for(const e of j.events||[]){const li=el('li');li.append(el('b',fmtDate(e.at)));li.append(document.createTextNode(e.text));ul.append(li);}if(!(j.events||[]).length)ul.append(el('li','Nothing yet.','mute'));c.append(ul);
  const row=el('div',null,'row');row.style.marginTop='8px';const t=el('input');t.placeholder='Add a line…';const b=el('button','Log','sm');b.type='button';row.append(t,b);c.append(row);const go=async()=>{const v=t.value.trim();if(!v)return;try{await api('event',{id:j.id,text:v});await refresh();}catch(e){alert(e.message);}};b.addEventListener('click',go);t.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
@@ -117,6 +117,19 @@ function renderStages(j){
  return c;
 }
 
+
+/* ---------------- IMAGE TOOLS (hover: copy / open / download / measure) ---------------- */
+async function fetchBlob(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error('Could not load image');return r.blob();}
+async function copyImage(url){const b=await fetchBlob(url);let png=b;if(b.type!=='image/png'){const bmp=await createImageBitmap(b);const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);png=await new Promise(res=>c.toBlob(res,'image/png'));}await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);}
+async function downloadUrl(url,name){const b=await fetchBlob(url);const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=name||'image';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);}
+function imageWrap(url,name,extra){
+ const w=el('div',null,'imgw');const img=el('img');img.src=url;img.alt=name||'';img.loading='lazy';w.append(img);
+ const t=el('div',null,'it');const mk=(label,fn,title)=>{const b=el('button',label);b.type='button';b.title=title||label;b.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();const old=b.textContent;try{b.textContent='…';await fn();b.textContent='✓';}catch(err){b.textContent='✕';console.warn(err);}setTimeout(()=>b.textContent=old,1200);});t.append(b);return b;};
+ mk('Copy',()=>copyImage(url),'Copy full-resolution image to clipboard');mk('Open',()=>window.open(url,'_blank','noopener'),'Open original full size');mk('⤓',()=>downloadUrl(url,name),'Download original');
+ if(extra)for(const [label,fn,title] of extra)mk(label,fn,title);
+ w.append(t);return w;
+}
+
 /* ---------------- AI CHAT (side drawer) ---------------- */
 const $chat=$('chat'), $cmsgs=$('cmsgs'), $cprop=$('cprop'), $cinput=$('cinput'), $ctitle=$('ctitle');
 let CH={job:null,thread:null,items:null,index:null,key:null,provider:localStorage.getItem('awl_ai_provider')||'claude',proposal:null,replyTo:null,blank:null};
@@ -126,9 +139,18 @@ $('cclose').addEventListener('click',closeChat);
 $('pclaude').addEventListener('click',()=>setProvider('claude'));$('pgpt').addEventListener('click',()=>setProvider('chatgpt'));
 $('creset').addEventListener('click',()=>{if(!CH.job&&!CH.thread)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
 function setProvider(p){CH.provider=p;localStorage.setItem('awl_ai_provider',p);$('pclaude').setAttribute('aria-pressed',String(p==='claude'));$('pgpt').setAttribute('aria-pressed',String(p==='chatgpt'));if(CH.job||CH.thread)chatLoad();}
-function addMsg(role,text,who){const d=el('div',null,'msg '+(role==='user'?'me':role==='assistant'?'ai':'sys'));if(role==='assistant')d.append(el('span',who||(CH.provider==='chatgpt'?'ChatGPT':'Claude'),'who'));d.append(document.createTextNode(text));$cmsgs.append(d);$cmsgs.scrollTop=$cmsgs.scrollHeight;return d;}
+function addMsg(role,text,who,imageUrls){const d=el('div',null,'msg '+(role==='user'?'me':role==='assistant'?'ai':'sys'));if(role==='assistant')d.append(el('span',who||(CH.provider==='chatgpt'?'ChatGPT':'Claude'),'who'));d.append(document.createTextNode(text));if(imageUrls&&imageUrls.length){const a=el('div',null,'att');for(const u of imageUrls)if(u)a.append(imageWrap(u,'photo'));d.append(a);}$cmsgs.append(d);$cmsgs.scrollTop=$cmsgs.scrollHeight;return d;}
+const $cpend=$('cpend');CH.pending=[];
+function renderPending(){$cpend.replaceChildren();for(const p of CH.pending){const d=el('div',null,'p');const img=el('img');img.src=p.local;d.append(img);const x=el('span','✕','x');x.addEventListener('click',()=>{CH.pending=CH.pending.filter(q=>q!==p);renderPending();});d.append(x);$cpend.append(d);}}
+async function attachImages(files){
+ const list=[...files].filter(f=>f&&f.type&&f.type.startsWith('image/'));if(!list.length)return;
+ if(!CH.job){addMsg('system','Open a job (not just a mail thread) to attach photos — they file on the card.');return;}
+ for(const f of list){const named=f.name&&f.name!=='image.png'?f:new File([f],'pasted-'+new Date().toISOString().replace(/[:.]/g,'-')+'.'+(f.type.split('/')[1]||'png'),{type:f.type});const w=addMsg('system','Uploading '+named.name+'…');try{const path=await uploadFile(CH.job,named,'before',null,{event:'Before photo added from chat: '+named.name});CH.pending.push({path,local:URL.createObjectURL(named),name:named.name});w.remove();renderPending();}catch(e){w.textContent=e.message;}}
+}
+$chat.addEventListener('paste',e=>{const items=[...(e.clipboardData?.items||[])].filter(i=>i.kind==='file'&&i.type.startsWith('image/'));if(!items.length)return;e.preventDefault();attachImages(items.map(i=>i.getAsFile()));});
+let cdepth=0;$chat.addEventListener('dragenter',e=>{e.preventDefault();cdepth++;$chat.classList.add('over');});$chat.addEventListener('dragover',e=>{e.preventDefault();});$chat.addEventListener('dragleave',()=>{cdepth=Math.max(0,cdepth-1);if(!cdepth)$chat.classList.remove('over');});$chat.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();cdepth=0;$chat.classList.remove('over');attachImages(e.dataTransfer.files);});
 function openChat(j,items,index,key,title,seed,thread){
- CH={...CH,job:j,thread:thread||null,items,index,key,proposal:null};$ctitle.textContent=title;
+ CH={...CH,job:j,thread:thread||null,items,index,key,proposal:null,pending:[]};renderPending();$ctitle.textContent=title;
  $chat.classList.add('on');if(j)$panel.classList.add('with-chat');document.querySelector('main').classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
  CH.seed=seed||'';setProvider(CH.provider);
 }
@@ -143,13 +165,13 @@ async function chatLoad(seed){
 }
 function renderMsgs(list,who){
  $cmsgs.replaceChildren();let last=null;
- for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text)addMsg(m.role,text,who);}
+ for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text||(m.image_urls&&m.image_urls.length))addMsg(m.role,text,who,m.image_urls);}
  if(last)showProposal(last);else $cprop.hidden=true;
 }
 async function chatSend(text,reset){
- const t=text!=null?text:$cinput.value.trim();if(!reset&&!t&&$cmsgs.children.length)return;
- $cinput.value='';if(t)addMsg('user',t);const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
- try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();const who=r.provider==='chatgpt'?'ChatGPT':'Claude';if(reset){renderMsgs(r.messages||[],who);}else{if(r.assistant)addMsg('assistant',r.assistant,who);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
+ const t=text!=null?text:$cinput.value.trim();const imgs=CH.pending.map(p=>p.path);const locals=CH.pending.map(p=>p.local);if(!reset&&!t&&!imgs.length&&$cmsgs.children.length)return;
+ $cinput.value='';if(t||imgs.length)addMsg('user',t,null,locals);CH.pending=[];renderPending();const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
+ try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset,images:imgs});if(imgs.length&&CH.job)refresh();w.remove();const who=r.provider==='chatgpt'?'ChatGPT':'Claude';if(reset){renderMsgs(r.messages||[],who);}else{if(r.assistant)addMsg('assistant',r.assistant,who);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
  catch(e){w.textContent=e.message;if(/API key/i.test(e.message))$cmsgs.append(keyBox());}finally{$('csend').disabled=false;$cinput.focus();}
 }
 $('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chatSend();}});
@@ -266,6 +288,47 @@ function mailCompose(ctx,mode){
  const cc=mode==='replyall'?[...new Set([...addrs(m.to_email),...addrs(m.cc_email)].filter(x=>x!==addrs(sender)[0]))].join(', '):'';
  CH.replyTo={id:m.id,to:addrs(sender)[0]||sender,subject:reSub,cc};
  openChat(j,null,null,'reply-'+m.id,(mode==='replyall'?'Reply all: ':'Reply: ')+t.subject,'Draft a reply from Patrick to the latest message in this thread. Use what the thread and the job (if any) already say; ask me only for what you cannot know. Put it in the proposal email with to = the sender and subject starting Re:.',key);
+}
+
+
+/* ---------------- MEASURE TOOL ---------------- */
+async function openMeasure(j,f){
+ const mz=el('div',null,'mz');const stage=el('div',null,'stage');const cv=document.createElement('canvas');stage.append(cv);const side=el('div',null,'side');mz.append(stage,side);document.body.append(mz);
+ const img=new Image();img.crossOrigin='anonymous';await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(Error('Could not load image'));img.src=f.url;}).catch(e=>{mz.remove();alert(e.message);});if(!img.width)return;
+ cv.width=img.naturalWidth;cv.height=img.naturalHeight;const ctx=cv.getContext('2d');
+ let lines=(f.meta&&f.meta.lines)||[];let group='frame';let sel=null;let drag=null;let drawing=null;const colors={frame:'#5b8def',face:'#3ddc84'};
+ const N=p=>({x:p.x*cv.width,y:p.y*cv.height});
+ function draw(){ctx.drawImage(img,0,0);const lw=Math.max(2,cv.width/400);ctx.lineCap='round';ctx.font=Math.max(14,cv.width/60)+'px DM Sans, sans-serif';
+  for(const l of lines){if(group!=='all'&&l.group!==group)continue;const a=N({x:l.x1,y:l.y1}),b=N({x:l.x2,y:l.y2});ctx.strokeStyle=colors[l.group];ctx.lineWidth=l===sel?lw*2:lw;ctx.setLineDash(l.confirmed?[]:[lw*3,lw*3]);ctx.globalAlpha=l.confirmed?1:.75;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.setLineDash([]);
+   for(const p of [a,b]){ctx.fillStyle=colors[l.group];ctx.beginPath();ctx.arc(p.x,p.y,lw*2.2,0,Math.PI*2);ctx.fill();}
+   const txt=(l.label||'')+(l.value?' — '+l.value+' in':'');if(txt){const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;const w=ctx.measureText(txt).width+12,h=Math.max(20,cv.width/42);ctx.fillStyle='rgba(0,0,0,.72)';ctx.fillRect(mx-w/2,my-h/2,w,h);ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.textAlign='center';ctx.fillText(txt,mx,my);}
+   ctx.globalAlpha=1;}
+  renderSide();}
+ const pos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};};
+ const dist=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));};
+ const vis=()=>lines.filter(l=>group==='all'||l.group===group);
+ cv.addEventListener('pointerdown',e=>{const p=pos(e);cv.setPointerCapture(e.pointerId);
+  for(const l of vis()){for(const end of ['1','2']){if(Math.hypot(p.x-l['x'+end],p.y-l['y'+end])<0.018){drag={l,end};sel=l;draw();return;}}}
+  const hit=vis().map(l=>({l,d:dist(p,{x:l.x1,y:l.y1},{x:l.x2,y:l.y2})})).filter(h=>h.d<0.015).sort((a,b)=>a.d-b.d)[0];
+  if(hit){sel=hit.l;hit.l.confirmed=!hit.l.confirmed;if(hit.l.confirmed)setTimeout(()=>{const i=side.querySelector('.ln.sel input.val');if(i)i.focus();},0);draw();return;}
+  drawing={x1:p.x,y1:p.y};});
+ cv.addEventListener('pointermove',e=>{const p=pos(e);if(drag){drag.l['x'+drag.end]=p.x;drag.l['y'+drag.end]=p.y;draw();}else if(drawing){draw();const a=N({x:drawing.x1,y:drawing.y1}),b=N(p);ctx.strokeStyle=colors[group==='all'?'frame':group];ctx.lineWidth=Math.max(2,cv.width/400);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}});
+ cv.addEventListener('pointerup',e=>{const p=pos(e);if(drag){drag=null;draw();return;}if(drawing){if(Math.hypot(p.x-drawing.x1,p.y-drawing.y1)>0.02){const l={id:'u'+Date.now().toString(36),label:'',group:group==='all'?'frame':group,x1:drawing.x1,y1:drawing.y1,x2:p.x,y2:p.y,confirmed:true};lines.push(l);sel=l;}drawing=null;draw();if(sel){const i=side.querySelector('.ln.sel input.lab');if(i)i.focus();}}});
+ function renderSide(){side.replaceChildren();side.append(el('h3','Measure — '+f.name));
+  const g=el('div',null,'grp');for(const [k,t] of [['frame','With frame'],['face','Face only'],['all','All']]){const b=el('button',t,'sm');b.type='button';b.setAttribute('aria-pressed',String(group===k));b.addEventListener('click',()=>{group=k;draw();});g.append(b);}side.append(g);
+  const row=el('div',null,'row');const ai=el('button','✦ Suggest lines (AI)','sm');ai.type='button';ai.addEventListener('click',async()=>{ai.disabled=true;ai.textContent='Looking…';try{const r=await call(AI,'measure_suggest',{id:j.id,file_id:f.id});const fresh=(r.lines||[]).map(l=>({...l,confirmed:false}));lines=[...lines.filter(l=>l.confirmed),...fresh];ai.textContent=fresh.length+' lines suggested';}catch(e){ai.textContent=e.message;}finally{ai.disabled=false;draw();}});row.append(ai);side.append(row);
+  side.append(el('div','Click a line to keep it, click again to drop it. Drag an endpoint to fix it. Drag on empty space to draw your own. Unkept lines vanish on save.','hint'));
+  const list=vis();if(!list.length)side.append(el('div','No lines yet — click Suggest, or draw one.','hint'));
+  for(const l of list){const d=el('div',null,'ln'+(l===sel?' sel':'')+(l.confirmed?'':' off'));const sw=el('span',null,'sw');sw.style.background=colors[l.group];const lab=el('input');lab.className='lab';lab.placeholder='label';lab.value=l.label||'';lab.addEventListener('input',()=>{l.label=lab.value;});lab.addEventListener('focus',()=>{sel=l;});lab.addEventListener('change',draw);const val=el('input');val.className='val';val.placeholder='in';val.inputMode='decimal';val.value=l.value||'';val.addEventListener('input',()=>{l.value=val.value;l.confirmed=!!val.value||l.confirmed;});val.addEventListener('change',draw);const x=el('span','✕','rm');x.style.cursor='pointer';x.addEventListener('click',()=>{lines=lines.filter(q=>q!==l);if(sel===l)sel=null;draw();});d.append(sw,lab,val,x);d.addEventListener('click',e=>{if(e.target.tagName!=='INPUT'&&e.target!==x){sel=l;draw();}});side.append(d);}
+  const act=el('div',null,'row');act.style.marginTop='auto';const save=el('button','Save — make the 2 photos','primary');save.type='button';const cancel=el('button','Cancel','ghost');cancel.type='button';cancel.addEventListener('click',()=>mz.remove());const msg=el('span',null,'hint');act.append(save,cancel,msg);side.append(act);
+  save.addEventListener('click',async()=>{const kept=lines.filter(l=>l.confirmed);if(!kept.length){msg.textContent='Keep at least one line.';return;}save.disabled=true;msg.textContent='Rendering…';
+   try{const base=f.name.replace(/\.[^.]+$/,'');const made=[];const notes=[];
+    for(const [gk,suffix,title] of [['frame','with-frame','with frame'],['face','face-only','face only']]){const gl=kept.filter(l=>l.group===gk);if(!gl.length)continue;lines=kept;group=gk;sel=null;draw();const blob=await new Promise(res=>cv.toBlob(res,'image/png'));const file=new File([blob],base+'-'+suffix+'.png',{type:'image/png'});msg.textContent='Uploading '+file.name+'…';const path=await uploadFile(j,file,'measure',f.sign_no||null,{event:false});made.push(path);notes.push(title+': '+gl.map(l=>(l.label||'line')+(l.value?' '+l.value+' in':'')).join(', '));}
+    await api('event',{id:j.id,text:'Measured '+f.name+' — '+notes.join(' · ')});
+    msg.textContent='Saved.';mz.remove();await refresh();}catch(e){msg.textContent=e.message;save.disabled=false;}});
+ }
+ draw();
+ const esc=e=>{if(e.key==='Escape'){mz.remove();window.removeEventListener('keydown',esc);}};window.addEventListener('keydown',esc);
 }
 
 /* ---------------- NEW JOB (side panel intake) ---------------- */
