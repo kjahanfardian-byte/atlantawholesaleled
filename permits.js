@@ -283,7 +283,7 @@ function renderDesign(p,host){
    const link=el('a',f.type==='application/pdf'?'Download PDF':'Download original');link.href=f.url;link.download=name;item.append(link);
    gallery.append(item);
   }
-  if(!refs.length)gallery.append(el('p','No file references in this import.','muted'));
+  if(!refs.length)gallery.append(el('p',p.origin==='staff-new-sign'?'No file references for this project yet.':'No file references in this import.','muted'));
  }
  pick.addEventListener('change',()=>{
   let added=0,skipped=0;
@@ -307,16 +307,102 @@ function renderDesign(p,host){
   finally{if(host.isConnected&&token===currentToken()){loaded=true;show();}}
  };
 }
-function renderWorkspace(list){
+function permitNewSignMatchKey(value){return String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();}
+function permitNewSignSuggestions(title,list){
+ const key=permitNewSignMatchKey(title);
+ return key?list.filter(p=>permitNewSignMatchKey(p.title)===key):[];
+}
+function permitOfficeSiteAddress(project){
+ return project.origin==='staff-new-sign'&&typeof project.address==='string'?project.address:'';
+}
+async function permitNewSignAttemptKey(token,title,address){
+ const input=new TextEncoder().encode(JSON.stringify(['permit-sign-retry-v1',token,title,address]));
+ const digest=await crypto.subtle.digest('SHA-256',input);
+ return 'permit-new-sign-retry:'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+function renderWorkspace(list,{canCreate=false,selectedId='',message=''}={}){
  const counts=new Map();
  const normalize=s=>String(s||'').trim().toLocaleLowerCase();
  for(const p of list){const k=normalize(p.title);counts.set(k,(counts.get(k)||0)+1);}
  const searchLabel=el('label',null,'permit-project-pick');const search=el('input');search.type='search';search.maxLength=120;search.placeholder='Project or address';
  searchLabel.append(el('span','Find a project'),search);
  const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));const select=el('select');picker.append(select);
- const job=el('div');projects.append(searchLabel,picker,job);
+ const job=el('div');const notice=el('p',message,'muted');notice.setAttribute('role','status');
+ projects.append(notice);
+ if(canCreate){
+  const form=el('form',null,'permit-composer');form.hidden=true;
+  const launch=el('button','New Sign');launch.type='button';launch.setAttribute('aria-expanded','false');launch.setAttribute('aria-controls','permit-new-sign');form.id='permit-new-sign';
+  const field=(title,max)=>{const label=el('label',null,'permit-compose-field'),input=el('input');input.required=true;input.maxLength=max;label.append(el('span',title),input);form.append(label);return input;};
+  const title=field('Project name',120),address=field('Site address',240);
+  const submit=el('button','Create project');submit.type='submit';const cancel=el('button','Cancel');cancel.type='button';
+  const status=el('p',null,'muted');status.setAttribute('role','status');
+  const suggestions=el('div',null,'muted');
+  function updateSuggestions(){
+   suggestions.replaceChildren();const matches=permitNewSignSuggestions(title.value,list);
+   if(!matches.length)return;
+   suggestions.append(el('p','Projects with this exact name. Open one below, or create a separate project.'));
+   const found=el('ul');
+   for(const p of matches){
+    const item=el('li'),existing=el('button','Open '+p.title);existing.type='button';
+    const ref=String(p.project||'').slice(-8);
+    const details=p.origin==='staff-new-sign'?(permitOfficeSiteAddress(p)||'Site address not recorded'):'Imported from Notion';
+    existing.setAttribute('aria-label','Open '+p.title+' · '+details+(ref?' · Ref '+ref:''));
+    item.append(existing,el('span',' · '+details+(ref?' · Ref '+ref:'')));
+    existing.addEventListener('click',()=>{
+     projects.replaceChildren();
+     renderWorkspace(list,{canCreate:true,selectedId:p.project,message:'Opened existing project.'});
+     projects.querySelector('select')?.focus();
+    });
+    found.append(item);
+   }
+   suggestions.append(found);
+  }
+  title.addEventListener('input',updateSuggestions);
+  form.append(suggestions,submit,cancel,status);
+  const attempts=new Map();
+  const toggle=on=>{form.hidden=!on;launch.setAttribute('aria-expanded',String(on));if(on)title.focus();else launch.focus();};
+  launch.addEventListener('click',()=>toggle(form.hidden));
+  cancel.addEventListener('click',()=>{form.reset();status.textContent='';updateSuggestions();toggle(false);});
+  form.addEventListener('submit',async e=>{
+   e.preventDefault();if(submit.disabled)return;
+   const token=currentToken(),i=request;
+   if(!token)return;
+   if(!title.value.trim()||!address.value.trim()){status.textContent='Enter a project name and site address.';return;}
+   title.disabled=address.disabled=submit.disabled=cancel.disabled=launch.disabled=true;status.textContent='Creating project…';
+   try{
+    const projectTitle=title.value.trim(),siteAddress=address.value.trim();
+    const attemptKey=await permitNewSignAttemptKey(token,projectTitle,siteAddress);
+    if(!form.isConnected||i!==request||currentToken()!==token)return;
+    let requestId=attempts.get(attemptKey);
+    if(!requestId){try{requestId=sessionStorage.getItem(attemptKey);}catch{}}
+    if(!requestId)requestId=crypto.randomUUID();
+    attempts.set(attemptKey,requestId);
+    try{sessionStorage.setItem(attemptKey,requestId);}catch{}
+    const clearAttempt=()=>{attempts.delete(attemptKey);try{sessionStorage.removeItem(attemptKey);}catch{}};
+    const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,action:'create',requestId,title:projectTitle,address:siteAddress}),cache:'no-store'});
+    if(!form.isConnected||i!==request||currentToken()!==token)return;
+    if(r.status===401||r.status===403){status.textContent='Staff sign-in is required. Sign in again, then reopen Permits.';return;}
+    const data=await r.json();
+    if(!form.isConnected||i!==request||currentToken()!==token)return;
+    if(!r.ok){
+     if(r.status===400)clearAttempt();
+     status.textContent=(r.status===400||r.status===409)&&typeof data.error==='string'?data.error:'Could not confirm the save. Retry with the same details.';return;
+    }
+    if(!/^[a-f0-9]{32}$/.test(data.project?.project||'')||!Array.isArray(data.project.sites)||typeof data.created!=='boolean')throw Error('Invalid save result');
+    clearAttempt();
+    const next=[...list.filter(p=>p.project!==data.project.project),data.project];
+    if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}
+    projects.replaceChildren();
+    renderWorkspace(next,{canCreate:true,selectedId:data.project.project,message:data.created?'Draft sign project created.':'This submission was already saved. Opened its project.'});
+    projects.querySelector('select')?.focus();
+   }catch{if(form.isConnected&&i===request&&currentToken()===token)status.textContent='Could not confirm the save. Retry with the same details.';}
+   finally{title.disabled=address.disabled=submit.disabled=cancel.disabled=launch.disabled=false;}
+  });
+  projects.append(launch,form);
+ }
+ projects.append(searchLabel,picker,job);
  const options=list.map((p,i)=>{
-  const address=(p.sites||[]).find(s=>s.address)?.address||'';
+  const address=p.address||(p.sites||[]).find(s=>s.address)?.address||'';
   const ref=p.project?String(p.project).slice(-8):String(i+1);
   const duplicate=counts.get(normalize(p.title))>1;
   return {p,i,text:p.title+(duplicate?' · '+(address?address+' · ':'')+'Ref '+ref:''),key:normalize([p.title,address,ref].join(' '))};
@@ -326,14 +412,15 @@ function renderWorkspace(list){
   if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}
   const p=select.value!==''?list[Number(select.value)]:null;
   if(p)render(p,job);
-  else job.append(el('p','No matching projects. Try a shorter search.','muted'));
+  else job.append(el('p',options.length?'No matching projects. Try a shorter search.':'No permit projects yet.','muted'));
  }
  function filter(){
   const prior=select.value,q=normalize(search.value);select.replaceChildren();
   const matched=options.filter(o=>!q||o.key.includes(q));
   for(const o of matched){const opt=el('option',o.text);opt.value=String(o.i);select.append(opt);}
   select.disabled=!matched.length;
-  select.value=matched.some(o=>String(o.i)===prior)?prior:matched.length?String(matched[0].i):'';
+  const selected=selectedId&&matched.find(o=>o.p.project===selectedId);selectedId='';
+  select.value=selected?String(selected.i):matched.some(o=>String(o.i)===prior)?prior:matched.length?String(matched[0].i):'';
   show();
  }
  search.addEventListener('input',filter);select.addEventListener('change',show);filter();
@@ -429,6 +516,7 @@ function render(source,job,initialPanel='overview') {
   desk.append(sections.outreach,sections.overview,sections.activity,sections.design);
   job.append(nav,desk);draw();
   const top=el('section',null,'card');top.append(el('h2',p.title),el('span',p.stage,'pill'),el('p','Deposit paid: '+p.deposit),el('p','Project stage is separate from each permit’s status.','muted'));sections.overview.append(top);
+  if(p.address)top.append(el('p',p.address));
   const section=el('section');section.append(el('h3','Permit offices and email drafts'),el('p','Use the official forms and portal links to verify the office and recipient before drafting. Automatic contact lookup is not connected.','muted'));
   const grid=el('div',null,'grid');section.append(grid);
   for(const s of p.sites){
@@ -443,6 +531,7 @@ function render(source,job,initialPanel='overview') {
     const form=el('form',null,'permit-composer');form.append(el('h4','Add a permit office for this tab'),el('p','This office and its draft stay in this tab. Nothing is saved to the project or sent.','muted'));
     const field=(title,limit,type='text',required=false)=>{const label=el('label',null,'permit-compose-field');const input=el('input');input.type=type;input.required=required;input.maxLength=limit;label.append(el('span',title),input);form.append(label);return input;};
     const office=field('Office name',120,'text',true),location=field('Project site address',240,'text',true),email=field('Office email (optional)',254,'email'),official=field('Official source link (optional)',500,'url');
+    location.value=permitOfficeSiteAddress(source);
     const button=el('button','Add office');button.type='submit';const state=el('p',null,'muted');state.setAttribute('role','status');form.append(button,state);
     form.addEventListener('submit',e=>{
       e.preventDefault();
@@ -468,7 +557,7 @@ function render(source,job,initialPanel='overview') {
     const entry=el('li');const date=el('time',formatDate(event.date));date.dateTime=event.date;
     entry.append(date,event.applicationIds.length?el('small',' · '+event.applicationIds.join(' / ')):el('small',' · Project'),el('p',event.sourceText));list.append(entry);
   }
-  activity.append(list,el('p','From the Notion job page. Separate discussion comments were not included.','muted'));sections.activity.append(activity);
+  activity.append(list,el('p',p.origin==='staff-new-sign'?'No imported Notion activity for projects created here.':'From the Notion job page. Separate discussion comments were not included.','muted'));sections.activity.append(activity);
   renderChecklist(sections.overview,p);
   const fields=cardDetails('Job fields · '+p.rows.length);const fieldGrid=el('div',null,'fields');
   for(const f of p.rows){const row=el('div',null,'field');row.append(el('strong',f.category),el('p','Complete: '+(f.complete||'Not provided')),el('p','Pending: '+(f.pending||'Not provided'),'muted'));fieldGrid.append(row);}
@@ -488,8 +577,8 @@ async function load(){
     if(!r.ok)throw Error('Unavailable');
     const data=await r.json();if(i!==request||currentToken()!==token)return;
     if(!Array.isArray(data.projects))throw Error('Unavailable');
-    if(!data.projects.length){statusEl.textContent='No permit projects imported yet.';return;}
-    renderWorkspace(data.projects);statusEl.hidden=true;
+    if(!data.projects.length&&data.canCreate!==true){statusEl.textContent='No permit projects imported yet.';return;}
+    renderWorkspace(data.projects,{canCreate:data.canCreate===true});statusEl.hidden=true;
   }catch{if(i!==request)return;projects.replaceChildren();statusEl.textContent='The permit workspace couldn’t load.';retry.hidden=false;}
 }
 retry.addEventListener('click',load);window.addEventListener('storage',e=>{if(e.key==='awl_session'||e.key===null)load();});window.addEventListener('pageshow',e=>{if(e.persisted)load();});load();
