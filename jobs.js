@@ -33,13 +33,13 @@ async function loadBoard(){say('Loading…');try{const d=await api('list');JOBS=
 
 /* ---------------- PANEL ---------------- */
 let CUR=null;
-async function openPanel(slug){
+async function openPanel(slug){$('popen').hidden=false;
  $panel.classList.add('on');$scrim.classList.add('on');$pbody.replaceChildren(el('p','Loading…','hint'));$('popen').href='/jobs.html?job='+encodeURIComponent(slug);
  history.replaceState(null,'','/jobs.html?job='+encodeURIComponent(slug));
  await loadJob(slug);
 }
 document.addEventListener('dragover',e=>{if($panel.classList.contains('on'))e.preventDefault();});document.addEventListener('drop',e=>{if($panel.classList.contains('on')&&!e.target.closest('.dropzone')){e.preventDefault();const dz=$panel.querySelector('.dropzone');if(dz){dz.dispatchEvent(new DragEvent('drop',{dataTransfer:e.dataTransfer,bubbles:true}));}}});
-function closePanel(){closeChat();$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;history.replaceState(null,'','/jobs.html');loadBoard();}
+function closePanel(){closeChat();$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;if(MS.on){history.replaceState(null,'','/jobs.html?mail=1');mailRefresh();}else{history.replaceState(null,'','/jobs.html');loadBoard();}}
 $('pclose').addEventListener('click',closePanel);$scrim.addEventListener('click',closePanel);
 async function loadJob(slug){try{const d=await api('get',{slug});CUR=d.job;$pbody.replaceChildren(renderCard(CUR));const i=JOBS.findIndex(x=>x.id===CUR.id);if(i>=0){JOBS[i]={...JOBS[i],...CUR};renderBoard();}document.title=CUR.name+' | Jobs';}catch(e){$pbody.replaceChildren(el('p',e.message,'hint'));}}
 const refresh=()=>CUR?loadJob(CUR.slug):Promise.resolve();
@@ -168,7 +168,7 @@ function showProposal(p){
  const d=el('details');d.append(el('summary','Show the exact changes'));const pre=el('pre');const show={...p};delete show.summary;pre.textContent=JSON.stringify(show,null,1);d.append(pre);$cprop.append(d);
  const row=el('div',null,'row');row.style.marginTop='8px';const yes=el('button','Yes — file it','primary');yes.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(yes,no,msg);$cprop.append(row);
  yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{...aiTarget(),proposal:p,provider:CH.provider});const ch=(r.changed||[]).filter(k=>k!=='todo'&&k!=='last_ai_update');
-   if(r.created_slug){const d=addMsg('system','Job created — ');const a=el('a','open it →');a.href='/jobs.html?job='+r.created_slug;d.append(a);}else addMsg('system',ch.includes('linked')?'Thread linked to the job.':ch.length?'Filed: '+ch.join(', ')+'.':'Filed — To-Do updated.');
+   if(r.created_slug){const d=addMsg('system','Job created — ');const a=el('a','open it →');a.href='/jobs.html?job='+r.created_slug;a.addEventListener('click',e=>{e.preventDefault();openPanel(r.created_slug);});d.append(a);}else addMsg('system',ch.includes('linked')?'Thread linked to the job.':ch.length?'Filed: '+ch.join(', ')+'.':'Filed — To-Do updated.');
    $cprop.hidden=true;if(CH.job)await refresh();if(MS.on)await mailRefresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
  no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
 }
@@ -242,7 +242,7 @@ async function mailOpen(key,quiet){
  const t=r.thread,msgs=r.messages||[];read.replaceChildren();
  const mh=el('div',null,'mh');mh.append(el('h2',t.subject));
  const link=el('select');link.append(Object.assign(el('option','— not linked to a job —'),{value:''}));for(const j of MS.jobs)link.append(Object.assign(el('option',j.name),{value:j.id}));link.value=t.job_id||'';link.title='Link this conversation to a job';link.addEventListener('change',async()=>{try{await mailApi('link_job',{key,job_id:link.value||null});await mailRefresh();}catch(e){alert(e.message);}});mh.append(link);
- if(t.job_id){const a=el('a','open job ↗','hint');a.href='/jobs.html?job='+(MS.jobs.find(j=>j.id===t.job_id)||{}).slug;mh.append(a);}
+ if(t.job_id){const a=el('a','open job ↗','hint');const js=(MS.jobs.find(j=>j.id===t.job_id)||{}).slug;a.href='/jobs.html?job='+js;a.addEventListener('click',e=>{e.preventDefault();openPanel(js);});mh.append(a);}
  const arch=el('button',t.archived?'Unarchive':'Archive','ghost sm');arch.type='button';arch.addEventListener('click',async()=>{await mailApi('archive',{key,archived:!t.archived});MS.key=null;await mailRefresh();$('mread').replaceChildren(el('div','Select a conversation','mempty'));});mh.append(arch);
  read.append(mh);
  const box=el('div',null,'mmsgs');for(const [i,m] of msgs.entries()){const d=el('div',null,'mmsg'+(m.direction==='out'?' out':'')+(i<msgs.length-1?' closed':''));const mm=el('div',null,'mm');mm.append(el('b',m.direction==='out'?'Atlanta Wholesale LED (me)':short(m.from_email)),el('span','to '+String(m.to_email||'').replace(/<[^>]+>/g,'').trim()+(m.cc_email?' · cc '+m.cc_email:''),'to'),el('span',new Date(m.created_at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'d'));mm.addEventListener('click',()=>d.classList.toggle('closed'));
@@ -265,23 +265,34 @@ function mailCompose(ctx,mode){
  openChat(j,null,null,'reply-'+m.id,(mode==='replyall'?'Reply all: ':'Reply: ')+t.subject,'Draft a reply from Patrick to the latest message in this thread. Use what the thread and the job (if any) already say; ask me only for what you cannot know. Put it in the proposal email with to = the sender and subject starting Re:.',key);
 }
 
-/* ---------------- NEW ---------------- */
-function renderNew(){
- $view.replaceChildren();const c=el('div',null,'card');c.style.maxWidth='720px';c.append(el('h2','New job'),el('p','Three things to start. The rest is asked on the card, one line at a time.','mute'));
- const g=el('div',null,'grid3');c.append(g);const mk=(l,k,t='text')=>{const lab=el('label',l);const i=el('input');i.type=t;i.dataset.key=k;lab.append(i);g.append(lab);return i;};
- mk('Business','business');mk('Address','address');mk('Phone','client_phone','tel');
- const row=el('div',null,'row');row.style.marginTop='12px';const b=el('button','Create','primary');b.type='button';const msg=el('span',null,'hint');row.append(b,msg);c.append(row);$view.append(c);
- b.addEventListener('click',async()=>{const d={};for(const i of c.querySelectorAll('[data-key]'))d[i.dataset.key]=i.value.trim();if(!d.business){msg.textContent='Business name is required.';return;}b.disabled=true;msg.textContent='Creating…';
-  try{const r=await api('create',{...d,name:d.business,owner_now:'Kusha',next_action:'Kusha: answer the To Do lines — client, sign details, photos',fill_out:[{category:'Client',complete:'',pending:'needed'},{category:'Phone',complete:d.client_phone,pending:d.client_phone?'':'needed'},{category:'Email',complete:'',pending:'needed'},{category:'Business',complete:d.business,pending:''},{category:'Address',complete:d.address,pending:d.address?'':'needed'},{category:'Sign Design (Sizing)',complete:'',pending:'type · size · where, per sign'},{category:'Sign Cost (Our Cost)',complete:'',pending:'installer price — Coral'},{category:'Customer Price (Their Cost)',complete:'',pending:''},{category:'Jurisdiction / Zoning',complete:'',pending:'from the study'},{category:'Permit Office',complete:'',pending:'from the study'}],todo:[{who:'Kusha',text:'who is the client — name, phone, email?',done:false},{who:'Kusha',text:'what sign(s) — type · size · text · lit or not · where on the building?',done:false},{who:'Kusha',text:'before photos + measurement photos (attach here)',done:false},{who:'Kusha',text:'anything not needed for this job? (logo/colors for LED screens · design for face swaps · landlord letter if owner-occupied)',done:false},{who:'Claude',text:'name the job Business · Jurisdiction and run the feasibility study',done:false}]});
-   location.href='/jobs.html?job='+encodeURIComponent(r.slug);}catch(e){msg.textContent=e.message;b.disabled=false;}});
+/* ---------------- NEW JOB (side panel intake) ---------------- */
+function openNewPanel(){
+ closeChat();CUR=null;$panel.classList.add('on');$scrim.classList.add('on');$('popen').hidden=true;
+ const w=el('div',null,'intake');w.append(el('h1','New job'),el('p','Only what you know right now. The card asks for the rest, one line at a time.','mute'));
+ const f={};const mk=(label,key,type='text',ph='')=>{const l=el('label',label);let i;if(type==='textarea'){i=el('textarea');i.rows=3;}else if(type==='select'){i=el('select');for(const o of ['','Gas price sign — LED price changer','Pylon / monument faces','Channel letters','Cabinet sign','LED screen / display','Window / wall vinyl','Other'])i.append(Object.assign(el('option',o||'— sign type —'),{value:o}));}else{i=el('input');i.type=type;}i.placeholder=ph;l.append(i);w.append(l);f[key]=i;return i;};
+ mk('Business','business','text','e.g. Amoco');mk('Sign address','address','text','street, city');mk('Customer name','client_name','text','who is paying');mk('Phone','client_phone','tel');mk('Email','client_email','email');mk('What they want','what_they_want','textarea','in your words — replace faces, new cabinet, LED or static, where it goes');mk('Sign type','sign_kind','select');
+ const files=[];const dz=el('div','Drop photos / PDFs here (or click) — they upload once the job is created','dz');const pick=el('input');pick.type='file';pick.multiple=true;pick.hidden=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf';dz.addEventListener('click',()=>pick.click());pick.addEventListener('change',()=>{files.push(...pick.files);dz.textContent=files.length+' file(s) ready';});
+ dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('over');});dz.addEventListener('dragleave',()=>dz.classList.remove('over'));dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('over');files.push(...[...e.dataTransfer.files].filter(x=>/\.(png|jpe?g|webp|gif|pdf)$/i.test(x.name)));dz.textContent=files.length+' file(s) ready';});
+ w.append(dz,pick);
+ const row=el('div',null,'row');row.style.marginTop='14px';const b=el('button','Create job','primary');b.type='button';const c=el('button','Cancel','ghost');c.type='button';c.addEventListener('click',closePanel);const msg=el('span',null,'hint');row.append(b,c,msg);w.append(row);
+ $pbody.replaceChildren(w);f.business.focus();
+ b.addEventListener('click',async()=>{const d={};for(const k in f)d[k]=f[k].value.trim();if(!d.business){msg.textContent='Business name is required.';f.business.focus();return;}if(!d.address){msg.textContent='Sign address is required.';f.address.focus();return;}b.disabled=true;msg.textContent='Creating…';
+  const fill=[['Client',d.client_name],['Email',d.client_email],['Phone',d.client_phone],['Business',d.business],['Address',d.address],['Sign Design (Sizing)',[d.sign_kind,d.what_they_want].filter(Boolean).join(' — ')],['Sign Cost (Our Cost)',''],['Customer Price (Their Cost)',''],['Lowest we can offer Customer',''],['Jurisdiction / Zoning',''],['Permit Office','']].map(([cat,v])=>({category:cat,complete:v||'',pending:v?'':(cat==='Sign Cost (Our Cost)'?'installer price':cat==='Jurisdiction / Zoning'||cat==='Permit Office'?'from the study':cat==='Sign Design (Sizing)'?'type · size · where, per sign':'needed')}));
+  const todo=[{who:'Kusha',text:[!d.client_name&&'customer name',!d.client_phone&&!d.client_email&&'phone or email',!d.what_they_want&&'what they want (type, LED or static, where)','photos + measurements'].filter(Boolean).join(' · '),done:false},{who:'Claude',text:'study '+d.business+' — jurisdiction, parcel, zoning, sign code, permit path',done:false}];
+  try{const r=await api('create',{...d,name:d.business,owner_now:'Kusha',next_action:'Kusha: answer the To Do lines; Claude runs the study',fill_out:fill,todo,event:'Job started from the intake: '+d.business+', '+d.address});
+   if(files.length){msg.textContent='Uploading '+files.length+' file(s)…';const jid={id:r.id};for(const x of files){try{await uploadFile(jid,x,x.type.startsWith('image/')?'before':x.type==='application/pdf'?'pamphlet':'other',null);}catch(e){console.warn(e);}}}
+   await loadBoard();history.pushState(null,'','/jobs.html?job='+encodeURIComponent(r.slug));$('popen').hidden=false;await openPanel(r.slug);}catch(e){msg.textContent=e.message;b.disabled=false;}});
 }
+$('fab').addEventListener('click',openNewPanel);
+for(const a of $nav.querySelectorAll('a[data-view]'))a.addEventListener('click',e=>{e.preventDefault();history.pushState(null,'',a.getAttribute('href'));load();});
+window.addEventListener('popstate',()=>load());
 
 /* ---------------- ROUTER ---------------- */
 async function load(){
  const q=new URLSearchParams(location.search);const slug=q.get('job'),isNew=q.get('new'),isMail=q.get('mail');MS.on=false;
  for(const a of $nav.querySelectorAll('a[data-view]')){if((a.dataset.view==='today'&&!isNew&&!isMail)||(a.dataset.view==='new'&&isNew)||(a.dataset.view==='mail'&&isMail))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
  if(!token()){say('Sign in on the homepage (Staff workspace), then open Jobs.');$view.replaceChildren();return;}
- if(isNew){$status.hidden=true;return renderNew();}
+ if(isNew){$status.hidden=true;await loadBoard();return openNewPanel();}
  if(isMail)return renderMailView();
  mailApi('threads',{folder:'inbox'}).then(r=>{const mn=$('mailn');if(mn)mn.textContent=r.unread?' '+r.unread:'';}).catch(()=>{});
  await loadBoard();
