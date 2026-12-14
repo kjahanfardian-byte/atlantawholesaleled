@@ -75,7 +75,7 @@ Deno.serve(async (req:Request)=>{
    return reply({keys:{anthropic_api_key:have.anthropic_api_key||"",openai_api_key:have.openai_api_key||""},models:{ai_model:rows.find((r:any)=>r.key==="ai_model")?.value||"",openai_model:rows.find((r:any)=>r.key==="openai_model")?.value||""}});
   }
   if(action==="set_ai_key"){
-   const k=String(data.key_name||"");if(!["anthropic_api_key","openai_api_key","ai_model","openai_model"].includes(k))return reply({error:"Unknown setting"},400);
+   const k=String(data.key_name||"");if(!["anthropic_api_key","openai_api_key","ai_model","openai_model","google_client_id","google_client_secret"].includes(k))return reply({error:"Unknown setting"},400);
    const v=typeof data.value==="string"?data.value.trim():"";if(!v||v.length>400||/\s/.test(v))return reply({error:"Paste the key with no spaces"},400);
    if(k==="anthropic_api_key"&&!v.startsWith("sk-ant-"))return reply({error:"That doesn't look like an Anthropic key (starts with sk-ant-)"},400);
    if(k==="openai_api_key"&&!v.startsWith("sk-"))return reply({error:"That doesn't look like an OpenAI key (starts with sk-)"},400);

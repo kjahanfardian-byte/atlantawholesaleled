@@ -2,6 +2,7 @@
 const API='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs';
 const AI='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs-ai';
 const MAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-mail';
+const GMAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-gmail';
 const $=id=>document.getElementById(id);
 const $status=$('status'), $view=$('view'), $nav=$('nav'), $panel=$('panel'), $pbody=$('pbody'), $scrim=$('scrim');
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
@@ -201,11 +202,26 @@ async function renderMailView(){
  const w=el('div',null,'mail');const fold=el('div',null,'mfold');const list=el('div',null,'mlist');const read=el('div',null,'mread');w.append(fold,list,read);$view.append(w);
  const comp=el('button','✎ Compose','primary compose');comp.type='button';comp.addEventListener('click',()=>mailCompose(null,'new'));fold.append(comp);
  for(const [k,t] of [['inbox','Inbox'],['sent','Sent'],['jobs','Linked to jobs'],['archived','Archived']]){const b=el('button',null,'f');b.type='button';b.append(el('span',t));const n=el('span','','n');b.append(n);b.dataset.folder=k;b.addEventListener('click',()=>{MS.folder=k;MS.key=null;mailRefresh();});fold.append(b);}
- const acct=el('div',null,'acct');acct.append(el('b','patrick@atlantawholesaleled.com'),document.createTextNode('live · replies forward to Gmail'),el('br'),el('b','futureledsigns1810@gmail.com'),document.createTextNode('not connected yet'));fold.append(acct);
+ const acct=el('div',null,'acct');acct.id='macct';acct.append(el('b','patrick@atlantawholesaleled.com'),document.createTextNode('live · replies forward to Gmail'));fold.append(acct);
+ renderGmailStatus();
  const srch=el('div',null,'srch');const q=el('input');q.type='search';q.placeholder='Search mail';q.value=MS.q;let tmr;q.addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(()=>{MS.q=q.value;mailRefresh();},250);});srch.append(q);list.append(srch);
  const rows=el('div',null,'mrows');rows.id='mrows';list.append(rows);
  read.id='mread';read.append(el('div','Select a conversation','mempty'));
  await mailRefresh();
+ call(GMAIL,'sync',{}).then(r=>{if((r.results||[]).some(x=>x.added))mailRefresh();}).catch(()=>{});
+}
+async function renderGmailStatus(){
+ const acct=$('macct');if(!acct)return;const q=new URLSearchParams(location.search);const flag=q.get('gmail');
+ let st;try{st=await call(GMAIL,'status',{});}catch(e){acct.append(el('div',e.message,'hint'));return;}
+ for(const n of [...acct.querySelectorAll('.g')])n.remove();
+ const wrap=el('div',null,'g');wrap.style.marginTop='8px';
+ const a=(st.accounts||[]).find(x=>x.status==='connected')||(st.accounts||[])[0];
+ if(a&&a.status==='connected'){wrap.append(el('b',a.email),document.createTextNode('connected · synced '+(a.last_sync?fmtWhen(a.last_sync):'never')));const sb=el('button','Sync now','ghost sm');sb.type='button';sb.style.marginTop='6px';sb.addEventListener('click',async()=>{sb.disabled=true;sb.textContent='Syncing…';try{const r=await call(GMAIL,'sync',{});sb.textContent='Synced ('+((r.results||[])[0]?.added??0)+' new)';await mailRefresh();}catch(e){sb.textContent=e.message;}finally{sb.disabled=false;}});wrap.append(el('br'),sb);}
+ else{wrap.append(el('b','futureledsigns1810@gmail.com'),document.createTextNode(a?String(a.status):'not connected yet'));
+  if(st.configured){const cb=el('button','Connect Gmail','primary sm');cb.type='button';cb.style.marginTop='6px';cb.addEventListener('click',async()=>{try{const r=await call(GMAIL,'auth_url',{login_hint:'futureledsigns1810@gmail.com'});location.href=r.url;}catch(e){alert(e.message);}});wrap.append(el('br'),cb);}
+  else{const box=el('div');box.style.marginTop='6px';box.append(el('div','Needs a Google OAuth client. Paste its Client ID and Client secret:','hint'));const id=el('input');id.placeholder='Client ID (…apps.googleusercontent.com)';id.style.marginTop='4px';const sec=el('input');sec.type='password';sec.placeholder='Client secret';sec.style.marginTop='4px';const sv=el('button','Save','sm');sv.type='button';sv.style.marginTop='4px';const msg=el('div',null,'hint');sv.addEventListener('click',async()=>{try{sv.disabled=true;if(id.value.trim())await api('set_ai_key',{key_name:'google_client_id',value:id.value.trim()});if(sec.value.trim())await api('set_ai_key',{key_name:'google_client_secret',value:sec.value.trim()});msg.textContent='Saved.';await renderGmailStatus();}catch(e){msg.textContent=e.message;sv.disabled=false;}});box.append(id,sec,sv,msg,el('div','Redirect URI for the Google console: '+st.redirect_uri,'hint'));wrap.append(box);}}
+ if(flag){wrap.append(el('div',flag.startsWith('connected')?'✓ '+flag.replace('connected:','')+' connected — syncing…':'Google: '+flag.replace('error:',''),'hint'));if(flag.startsWith('connected')){history.replaceState(null,'','/jobs.html?mail=1');try{await call(GMAIL,'sync',{});await mailRefresh();}catch{}}}
+ acct.append(wrap);
 }
 async function mailRefresh(){
  const rows=$('mrows');if(!rows)return;
