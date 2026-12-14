@@ -202,7 +202,7 @@ function closeMail(){MS.on=false;$mdrawer.classList.remove('on');for(const a of 
 $('mclose').addEventListener('click',closeMail);
 async function renderMailView(){
  MS.on=true;$mdrawer.classList.add('on');$mbody.replaceChildren();
- const w=el('div',null,'mail');const fold=el('div',null,'mfold');const list=el('div',null,'mlist');const read=el('div',null,'mread');w.append(fold,list,read);$view.append(w);
+ const w=el('div',null,'mail');const fold=el('div',null,'mfold');const list=el('div',null,'mlist');const read=el('div',null,'mread');w.append(fold,list,read);$mbody.append(w);
  const comp=el('button','✎ Compose','primary compose');comp.type='button';comp.addEventListener('click',()=>mailCompose(null,'new'));fold.append(comp);
  for(const [k,t] of [['inbox','Inbox'],['sent','Sent'],['jobs','Linked to jobs'],['archived','Archived']]){const b=el('button',null,'f');b.type='button';b.append(el('span',t));const n=el('span','','n');b.append(n);b.dataset.folder=k;b.addEventListener('click',()=>{MS.folder=k;MS.key=null;mailRefresh();});fold.append(b);}
  const acct=el('div',null,'acct');acct.id='macct';acct.append(el('b','patrick@atlantawholesaleled.com'),document.createTextNode('live · replies forward to Gmail'));fold.append(acct);
