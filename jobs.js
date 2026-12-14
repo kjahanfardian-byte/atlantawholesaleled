@@ -3,6 +3,7 @@ const API='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs';
 const AI='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs-ai';
 const MAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-mail';
 const GMAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-gmail';
+const DESIGN='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-design';
 const $=id=>document.getElementById(id);
 const $status=$('status'), $view=$('view'), $nav=$('nav'), $panel=$('panel'), $pbody=$('pbody'), $scrim=$('scrim');
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
@@ -85,14 +86,14 @@ function renderFiles(j){
  const c=el('div',null,'card');c.append(el('h2','Files'));const files=j.files||[];
  const signKinds=['render','before','measure','zone'];const signs=[...new Set(files.filter(f=>signKinds.includes(f.kind)).map(f=>f.sign_no||1))].sort();
  const rm=f=>{const x=el('span','remove','rm');x.addEventListener('click',async()=>{if(!window.confirm('Remove '+f.name+'?'))return;try{await api('file_delete',{file_id:f.id});await refresh();}catch(e){alert(e.message);}});return x;};
- if(signs.length){const g=el('div',null,'cols2');for(const n of signs){const col=el('div');col.append(el('h4','Sign '+n));files.filter(f=>signKinds.includes(f.kind)&&(f.sign_no||1)===n).sort((a,b)=>signKinds.indexOf(a.kind)-signKinds.indexOf(b.kind)).forEach(f=>{if(f.url&&f.type.startsWith('image/')){col.append(imageWrap(f.url,f.name,f.kind==='before'||f.kind==='measure'?[['📐 Measure',()=>openMeasure(j,f),'Mark the lines that need dimensions']]:null));}const cap=el('div',null,'hint');cap.append(document.createTextNode(kindName(f.kind)+' · '),rm(f));col.append(cap);});g.append(col);}c.append(g);}
+ if(signs.length){const g=el('div',null,'cols2');for(const n of signs){const col=el('div');col.append(el('h4','Sign '+n));files.filter(f=>signKinds.includes(f.kind)&&(f.sign_no||1)===n).sort((a,b)=>signKinds.indexOf(a.kind)-signKinds.indexOf(b.kind)).forEach(f=>{if(f.url&&f.type.startsWith('image/')){col.append(imageWrap(f.url,f.name,f.kind==='before'||f.kind==='measure'?[['📐 Measure',()=>openMeasure(j,f),'Mark the lines that need dimensions'],['✎ Build design',()=>openDesign(j,f),'Draw where the signs go; ChatGPT renders them; Claude checks the code']]:null));}const cap=el('div',null,'hint');cap.append(document.createTextNode(kindName(f.kind)+' · '),rm(f));col.append(cap);});g.append(col);}c.append(g);}
  const docs=files.filter(f=>!signKinds.includes(f.kind));
  if(docs.length){c.append(el('h3','Documents'));const g=el('div',null,'docs');for(const f of docs){const d=el('div',null,'file');d.append(el('div',f.type==='application/pdf'?'PDF':'FILE','pdf'));const a=el('a',f.name);if(f.url){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';}d.append(a,el('small',kindName(f.kind)),rm(f));g.append(d);}c.append(g);}
  if(!files.length)c.append(el('p','No files yet.','mute'));
  const up=el('div',null,'row');up.style.marginTop='12px';const kind=el('select');kind.style.flex='0 0 auto';kind.style.width='auto';for(const [v,t] of KINDS)kind.append(Object.assign(el('option',t),{value:v}));const sign=el('input');sign.type='number';sign.min='1';sign.max='9';sign.placeholder='Sign #';sign.style.flex='0 0 84px';sign.style.minWidth='0';const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf,.zip,.svg';const msg=el('span',null,'hint');up.append(kind,sign,pick,msg);c.append(up);
  let kindTouched=false;kind.addEventListener('change',()=>{kindTouched=true;});
  const guessKind=f=>kindTouched?kind.value:(f.type.startsWith('image/')?'before':f.type==='application/pdf'?'pamphlet':'other');
- const sendAll=async list=>{for(const f of list){msg.textContent='Uploading '+f.name+'…';try{await uploadFile(j,f,guessKind(f),sign.value?Number(sign.value):null);}catch(e){msg.textContent=e.message;return;}}await refresh();};
+ const sendAll=async list=>{const filed=[];for(const f of list){msg.textContent='Uploading '+f.name+'…';try{const k=guessKind(f);await uploadFile(j,f,k,sign.value?Number(sign.value):null);filed.push([k,f.name]);}catch(e){msg.textContent=e.message;return;}}await refresh();const hit=filed.find(([k])=>['render','pamphlet','permit_package','sealed','spec','landlord','vector'].includes(k));if(hit)autoFile(j,hit[0],hit[1]);};
  pick.addEventListener('change',async()=>{const list=[...pick.files];pick.value='';await sendAll(list);});
  c.classList.add('dropzone');c.append(el('div','Drag photos or PDFs anywhere on this card to upload — images file as Before photos, PDFs as Pamphlet, unless you pick a type above.','dz'));
  let depth=0;c.addEventListener('dragenter',e=>{e.preventDefault();depth++;c.classList.add('over');});c.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';});c.addEventListener('dragleave',()=>{depth=Math.max(0,depth-1);if(!depth)c.classList.remove('over');});
@@ -329,6 +330,78 @@ async function openMeasure(j,f){
  }
  draw();
  const esc=e=>{if(e.key==='Escape'){mz.remove();window.removeEventListener('keydown',esc);}};window.addEventListener('keydown',esc);
+}
+
+
+/* ---------------- AUTO-FILE: a workflow file landed → AI says which stage it satisfies ---------------- */
+function autoFile(j,kind,name){
+ openChat(j,null,null,'file-'+kind+'-'+Date.now().toString(36),'Filed: '+name,'A '+kindName(kind).toLowerCase()+' was just added to this job: "'+name+'". Which stage items does it satisfy (Design: pamphlet file / all signs drawn / inside the envelope; Permit: package built / sealed permit; Build: spec sheet)? Propose the stage scores, any Fill-out details it settles, the What\'s-happened line, and the next To-Do — then ask me to confirm. If something is unclear, ask in a numbered list.');
+}
+
+/* ---------------- BUILD DESIGN ---------------- */
+async function openDesign(j,f){
+ const mz=el('div',null,'mz');const stage=el('div',null,'stage');const cv=document.createElement('canvas');stage.append(cv);const side=el('div',null,'side');mz.append(stage,side);document.body.append(mz);
+ const img=new Image();img.crossOrigin='anonymous';try{await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(Error('Could not load image'));img.src=f.url;});}catch(e){mz.remove();alert(e.message);return;}
+ cv.width=img.naturalWidth;cv.height=img.naturalHeight;const ctx=cv.getContext('2d');
+ const meta=f.meta||{};let boxes=(meta.design&&meta.design.boxes)||[];let scale=meta.design&&meta.design.scale||null; // scale: {x1,y1,x2,y2,inches}
+ let sel=null,mode='box',drag=null,check=null,renderUrl=null,renderPath=null,lastRenderPath=null;
+ const pxPerIn=()=>{if(!scale||!scale.inches)return null;const dx=(scale.x2-scale.x1)*cv.width,dy=(scale.y2-scale.y1)*cv.height;return Math.hypot(dx,dy)/scale.inches;};
+ const inches=b=>{const k=pxPerIn();if(!k)return null;return {w:b.w*cv.width/k,h:b.h*cv.height/k};};
+ const sqft=(w,h)=>Math.round(w*h/144*10)/10;
+ const pos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};};
+ function draw(){ctx.drawImage(img,0,0);const lw=Math.max(2,cv.width/400);ctx.font=Math.max(14,cv.width/55)+'px DM Sans, sans-serif';
+  if(scale){const a={x:scale.x1*cv.width,y:scale.y1*cv.height},b={x:scale.x2*cv.width,y:scale.y2*cv.height};ctx.strokeStyle='#ffcf5c';ctx.lineWidth=lw;ctx.setLineDash([lw*3,lw*3]);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.setLineDash([]);if(scale.inches){ctx.fillStyle='#ffcf5c';ctx.fillText(scale.inches+' in (scale)',(a.x+b.x)/2+6,(a.y+b.y)/2-6);}}
+  for(const b of boxes){const x=b.x*cv.width,y=b.y*cv.height,w=b.w*cv.width,h=b.h*cv.height;ctx.fillStyle=b===sel?'rgba(91,141,239,.22)':'rgba(91,141,239,.12)';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#5b8def';ctx.lineWidth=b===sel?lw*2:lw;ctx.strokeRect(x,y,w,h);
+   const d=inches(b);const tag='Sign '+b.n+(d?' · '+Math.round(d.w)+'×'+Math.round(d.h)+' in':'');const tw=ctx.measureText(tag).width+12,th=Math.max(20,cv.width/40);ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(x,y-th,tw,th);ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.textAlign='left';ctx.fillText(tag,x+6,y-th/2);
+   if(b===sel){ctx.fillStyle='#fff';for(const [hx,hy] of [[x,y],[x+w,y],[x,y+h],[x+w,y+h]]){ctx.beginPath();ctx.arc(hx,hy,lw*2.4,0,Math.PI*2);ctx.fill();}}}
+  renderSide();}
+ const hitHandle=(p,b)=>{const cs=[[b.x,b.y,'nw'],[b.x+b.w,b.y,'ne'],[b.x,b.y+b.h,'sw'],[b.x+b.w,b.y+b.h,'se']];for(const [hx,hy,k] of cs)if(Math.hypot(p.x-hx,p.y-hy)<0.015)return k;return null;};
+ cv.addEventListener('pointerdown',e=>{const p=pos(e);cv.setPointerCapture(e.pointerId);
+  if(mode==='scale'){drag={kind:'scale',start:p};scale={x1:p.x,y1:p.y,x2:p.x,y2:p.y,inches:scale&&scale.inches||null};return;}
+  if(sel){const hk=hitHandle(p,sel);if(hk){drag={kind:'resize',b:sel,hk};return;}}
+  const inside=boxes.slice().reverse().find(b=>p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h);
+  if(inside){sel=inside;drag={kind:'move',b:inside,off:{x:p.x-inside.x,y:p.y-inside.y}};draw();return;}
+  const nb={n:boxes.length+1,x:p.x,y:p.y,w:0,h:0,prompt:'',text:''};boxes.push(nb);sel=nb;drag={kind:'new',b:nb,start:p};});
+ cv.addEventListener('pointermove',e=>{if(!drag)return;const p=pos(e);
+  if(drag.kind==='scale'){scale.x2=p.x;scale.y2=p.y;}
+  else if(drag.kind==='move'){drag.b.x=Math.min(Math.max(0,p.x-drag.off.x),1-drag.b.w);drag.b.y=Math.min(Math.max(0,p.y-drag.off.y),1-drag.b.h);}
+  else if(drag.kind==='new'){const b=drag.b;b.x=Math.min(drag.start.x,p.x);b.y=Math.min(drag.start.y,p.y);b.w=Math.abs(p.x-drag.start.x);b.h=Math.abs(p.y-drag.start.y);}
+  else if(drag.kind==='resize'){const b=drag.b,k=drag.hk;const r=b.x+b.w,btm=b.y+b.h;if(k.includes('w')){b.x=Math.min(p.x,r-0.01);b.w=r-b.x;}if(k.includes('e')){b.w=Math.max(0.01,p.x-b.x);}if(k.includes('n')){b.y=Math.min(p.y,btm-0.01);b.h=btm-b.y;}if(k.includes('s')){b.h=Math.max(0.01,p.y-b.y);}}
+  draw();});
+ cv.addEventListener('pointerup',()=>{if(!drag)return;if(drag.kind==='new'&&(drag.b.w<0.01||drag.b.h<0.01)){boxes=boxes.filter(b=>b!==drag.b);sel=null;}if(drag.kind==='scale'){mode='box';setTimeout(()=>{const i=side.querySelector('#scale-in');if(i)i.focus();},0);}drag=null;boxes.forEach((b,i)=>b.n=i+1);draw();});
+ const saveMeta=()=>api('file_meta',{file_id:f.id,meta:{...meta,design:{boxes,scale}}}).catch(()=>{});
+ function renderSide(){side.replaceChildren();side.append(el('h3','Build design — '+f.name));
+  side.append(el('div','Drag on the photo to draw a box where a sign goes. Drag inside to move, corners to resize. One line per box tells ChatGPT what to draw.','hint'));
+  const sc=el('div',null,'row');const sb=el('button',scale?'↺ Redo scale':'Set scale','sm');sb.type='button';sb.setAttribute('aria-pressed',String(mode==='scale'));sb.addEventListener('click',()=>{mode='scale';renderSide();});const si=el('input');si.id='scale-in';si.placeholder='inches of that line';si.inputMode='decimal';si.value=scale&&scale.inches||'';si.style.flex='1';si.addEventListener('change',()=>{if(scale){scale.inches=Number(si.value)||null;draw();saveMeta();}});sc.append(sb,si);side.append(sc);
+  side.append(el('div',mode==='scale'?'Now drag a line along something you know the size of (door = 80 in, brick course, a measured line).':pxPerIn()?'Scale set — box sizes are shown in inches.':'No scale yet — sizes will be unknown until you set one.','hint'));
+  for(const b of boxes){const d=el('div',null,'bx'+(b===sel?' sel':''));d.append(el('span','#'+b.n,'n'));const pr=el('input');pr.placeholder='e.g. channel letters, AMOCO, red on white';pr.value=b.prompt||'';pr.addEventListener('input',()=>{b.prompt=pr.value;});pr.addEventListener('focus',()=>{sel=b;});pr.addEventListener('change',saveMeta);d.append(pr);const di=inches(b);const dims=el('div',(di?Math.round(di.w)+' × '+Math.round(di.h)+' in · '+sqft(di.w,di.h)+' sq ft':'size unknown (set scale)'),'dims');const x=el('span',' ✕','rm');x.style.cursor='pointer';x.addEventListener('click',()=>{boxes=boxes.filter(q=>q!==b);sel=null;boxes.forEach((q,i)=>q.n=i+1);draw();saveMeta();});dims.append(x);d.append(dims);
+   if(check&&check.boxes){const c=check.boxes.find(c=>Number(c.n)===b.n);if(c){const cd=el('div',null,'chk '+(c.pass?'ok':'no'));cd.textContent=(c.pass?'Pass':'Over the limit')+(c.allowed_sqft?' · allowed ≤ '+c.allowed_sqft+' sq ft':c.allowed_w_in?' · allowed ≤ '+c.allowed_w_in+'×'+c.allowed_h_in+' in':'')+(c.notes?' — '+c.notes:'');if(!c.pass&&c.fit_w_in&&pxPerIn()){const fit=el('button','Shrink to fit → '+Math.round(c.fit_w_in)+'×'+Math.round(c.fit_h_in)+' in','sm');fit.type='button';fit.style.marginTop='4px';fit.addEventListener('click',()=>{const k=pxPerIn();const nw=c.fit_w_in*k/cv.width,nh=c.fit_h_in*k/cv.height;const cx=b.x+b.w/2,cy=b.y+b.h/2;b.w=nw;b.h=nh;b.x=cx-nw/2;b.y=cy-nh/2;c.pass=true;c.sqft=sqft(c.fit_w_in,c.fit_h_in);draw();saveMeta();});cd.append(el('br'),fit);}d.append(cd);}}
+   side.append(d);}
+  if(!boxes.length)side.append(el('div','No boxes yet.','hint'));
+  if(check&&check.overall)side.append(el('div','Overall: '+(check.overall.combined_sqft||'')+' sq ft combined · '+(check.overall.count_ok?'count ok':'sign count over cap')+(check.overall.notes?' — '+check.overall.notes:''),'chk '+(check.overall.count_ok?'ok':'no')));
+  if(renderUrl){side.append(el('h3','Render'));const im=el('img',null,'prev');im.src=renderUrl;side.append(im);}
+  const steps=el('div',null,'steps');const msg=el('div',null,'hint');
+  const mk=(label,fn,cls)=>{const b=el('button',label,cls||'sm');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;const old=b.textContent;b.textContent=old+' …';try{await fn(b);}catch(e){msg.textContent=e.message;}b.disabled=false;b.textContent=old;draw();});steps.append(b);return b;};
+  mk('1 · Check the code (Claude)',async()=>{if(!boxes.length)throw Error('Draw at least one box.');const k=pxPerIn();const r=await call(DESIGN,'check',{id:j.id,boxes:boxes.map(b=>{const d=inches(b);return {n:b.n,prompt:b.prompt,w_in:d?d.w:0,h_in:d?d.h:0};}),scale:!!k});check=r.check;msg.textContent='Checked.';});
+  mk('2 · Render into the photo (ChatGPT image)',async(btn)=>{if(!boxes.length)throw Error('Draw at least one box.');msg.textContent='Preparing image + mask…';
+   // letterbox to an OpenAI size so image and mask match exactly
+   const land=cv.width>=cv.height;const TW=land?1536:1024,TH=land?1024:1536;const s=Math.min(TW/cv.width,TH/cv.height);const dw=Math.round(cv.width*s),dh=Math.round(cv.height*s),ox=Math.floor((TW-dw)/2),oy=Math.floor((TH-dh)/2);
+   const bc=document.createElement('canvas');bc.width=TW;bc.height=TH;const bx=bc.getContext('2d');bx.fillStyle='#808080';bx.fillRect(0,0,TW,TH);bx.drawImage(img,ox,oy,dw,dh);
+   const mc=document.createElement('canvas');mc.width=TW;mc.height=TH;const mx=mc.getContext('2d');mx.fillStyle='#000';mx.fillRect(0,0,TW,TH);for(const b of boxes)mx.clearRect(ox+b.x*dw,oy+b.y*dh,b.w*dw,b.h*dh);
+   const toFile=(c,name)=>new Promise(res=>c.toBlob(bl=>res(new File([bl],name,{type:'image/png'})),'image/png'));
+   const tag=Date.now().toString(36);const baseP=await uploadFile(j,await toFile(bc,'design-base-'+tag+'.png'),'other',null,{event:false});const maskP=await uploadFile(j,await toFile(mc,'design-mask-'+tag+'.png'),'other',null,{event:false});
+   msg.textContent='Rendering (30–60 s)…';const r=await call(DESIGN,'render',{id:j.id,base_path:baseP,mask_path:maskP,boxes:boxes.map(b=>{const d=inches(b);return {n:b.n,prompt:b.prompt,text:b.text||'',w_in:d?d.w:0,h_in:d?d.h:0};}),size:land?'1536x1024':'1024x1536'});
+   // crop the letterbox padding back out, replace the stored render with the cropped one
+   const ri=new Image();ri.crossOrigin='anonymous';await new Promise((res,rej)=>{ri.onload=res;ri.onerror=rej;ri.src=r.url;});const cc=document.createElement('canvas');cc.width=dw;cc.height=dh;cc.getContext('2d').drawImage(ri,ox,oy,dw,dh,0,0,dw,dh);
+   const cropped=await toFile(cc,(j.business||'sign').replace(/[^\w]+/g,'_')+'_design_render.png');await uploadFile(j,cropped,'render',boxes.length===1?1:null,{event:false});
+   renderUrl=URL.createObjectURL(cropped);lastRenderPath=r.path;msg.textContent='Rendered. Filed under Files → Render.';await refresh();
+   const d=await api('get',{id:j.id});const pad=(d.job.files||[]).find(x=>x.path===r.path);if(pad)await api('file_delete',{file_id:pad.id});for(const pth of [baseP,maskP]){const t=(d.job.files||[]).find(x=>x.path===pth);if(t)await api('file_delete',{file_id:t.id});}await refresh();});
+  mk('3 · File the design (Claude proposes → you confirm)',async()=>{const spec=boxes.map(b=>{const d=inches(b);return 'Sign '+b.n+': '+(b.prompt||'sign')+(d?' — '+Math.round(d.w)+' × '+Math.round(d.h)+' in ('+sqft(d.w,d.h)+' sq ft)':' — size not set');}).join('; ');mz.remove();openChat(j,null,null,'design-'+Date.now().toString(36),'Design: '+f.name,'A design was drawn on '+f.name+' and '+(renderUrl?'rendered':'not yet rendered')+'. Spec: '+spec+'. Code check: '+(check?JSON.stringify(check):'not run')+'. File this: Fill-out "Sign Design (Sizing)" with the spec, Design stage score (all signs drawn, inside the envelope; Kusha approval pending), the What\'s-happened line, and add the To-Do "Kusha: approve the design → pamphlet". Propose it; ask if anything is unclear.');});
+  mk('4 · Pamphlet draft (PDF in the 599 format)',async()=>{msg.textContent='Building the PDF…';const signs=boxes.map(b=>{const d=inches(b);return {n:b.n,title:b.prompt||j.sign_kind||'Sign',w_in:d?d.w:0,h_in:d?d.h:0,price:null};});const r=await call(DESIGN,'pamphlet',{id:j.id,signs,check});msg.textContent='Pamphlet draft filed ('+r.pages+' pages).';await refresh();mz.remove();autoFile(j,'pamphlet',r.name);});
+  const close=el('button','Close','ghost');close.type='button';close.style.marginTop='10px';close.addEventListener('click',()=>{saveMeta();mz.remove();});steps.append(msg,close);side.append(steps);
+ }
+ draw();
+ const esc=e=>{if(e.key==='Escape'){saveMeta();mz.remove();window.removeEventListener('keydown',esc);}};window.addEventListener('keydown',esc);
 }
 
 /* ---------------- NEW JOB (side panel intake) ---------------- */

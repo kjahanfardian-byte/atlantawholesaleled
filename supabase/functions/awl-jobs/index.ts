@@ -94,7 +94,7 @@ Deno.serve(async (req:Request)=>{
    if(!job)return reply({error:"Job not found"},404);
    job.stages=await read("awl_job_stages?select=*&job_id=eq."+id+"&order=stage_no.asc");
    job.events=await read("awl_job_events?select=id,at,text,created_at&job_id=eq."+id+"&order=at.desc,created_at.desc&limit=500");
-   const files=await read("awl_job_files?select=id,kind,sign_no,name,path,type,size,created_at&job_id=eq."+id+"&order=kind.asc,sign_no.asc,created_at.asc&limit=500");
+   const files=await read("awl_job_files?select=id,kind,sign_no,name,path,type,size,meta,created_at&job_id=eq."+id+"&order=kind.asc,sign_no.asc,created_at.asc&limit=500");
    for(const f of files){
     const r=await store("object/sign/"+bucket+"/"+f.path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});
     f.url=r.ok?base+"/storage/v1"+(await r.json()).signedURL:null;
@@ -148,6 +148,12 @@ Deno.serve(async (req:Request)=>{
    const ext=name.split(".").pop()?.toLowerCase()||"";
    await write("awl_job_files?on_conflict=path","POST",{job_id:id,kind,sign_no:Number.isInteger(data.sign_no)?data.sign_no:null,name,path,type:types[ext]||"application/octet-stream",size:Number.isInteger(data.size)?data.size:null},"resolution=merge-duplicates,return=minimal");
    if(data.event!==false)await write("awl_job_events","POST",{job_id:id,text:(kindLabel(kind))+" added: "+name},"return=minimal");
+   return reply({ok:true});
+  }
+  if(action==="file_meta"){
+   if(typeof data.file_id!=="string"||!uuid.test(data.file_id))return reply({error:"file_id"},400);
+   const meta=data.meta&&typeof data.meta==="object"?data.meta:{};
+   await write("awl_job_files?id=eq."+data.file_id,"PATCH",{meta},"return=minimal");
    return reply({ok:true});
   }
   if(action==="file_delete"){
