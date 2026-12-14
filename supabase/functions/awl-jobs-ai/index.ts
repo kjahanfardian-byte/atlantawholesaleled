@@ -59,10 +59,13 @@ Deno.serve(async (req:Request)=>{
    const e=data.email||{};const to=String(e.to||"").trim(),subject=String(e.subject||"").trim(),text=String(e.body||"").trim();
    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)||!subject||!text)return reply({error:"Email needs a valid to, a subject and a body"},400);
    if(!settings.resend_api_key||!settings.from_email)return reply({error:"Email sending is not set up (resend_api_key / from_email)"},503);
-   const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to:[to],reply_to:settings.reply_to||settings.from_email,subject,text})});
+   let headers:Record<string,string>|undefined;let replyRef:string|null=null;
+   if(typeof data.in_reply_to==="string"&&/^[a-f0-9-]{36}$/.test(data.in_reply_to)){const [orig]=await read("awl_messages?select=id,message_id&id=eq."+data.in_reply_to);if(orig?.message_id){const mid=orig.message_id.startsWith("<")?orig.message_id:"<"+orig.message_id+">";headers={"In-Reply-To":mid,"References":mid};replyRef=orig.id;}}
+   const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to:[to],reply_to:settings.reply_to||settings.from_email,subject,text,...(headers?{headers}:{})})});
    const out=await r.json().catch(()=>({}));if(!r.ok)return reply({error:out?.message||"Resend error "+r.status},502);
    await write("awl_messages","POST",{job_id:id,direction:"out",from_email:settings.from_email,to_email:to,subject,text_body:text,resend_id:out.id,status:"sent",status_at:new Date().toISOString(),is_read:true});
-   await write("awl_job_events","POST",{job_id:id,text:"Email sent to "+to+": "+subject});
+   if(replyRef)await write("awl_messages?id=eq."+replyRef,"PATCH",{job_id:id,is_read:true});
+   await write("awl_job_events","POST",{job_id:id,text:(replyRef?"Replied to ":"Email sent to ")+to+": "+subject});
    return reply({ok:true,id:out.id});
   }
 
