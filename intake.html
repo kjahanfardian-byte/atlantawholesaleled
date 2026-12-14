@@ -1,17 +1,18 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src https://byqzgilixiyvcxcszjrv.supabase.co; base-uri 'none'; form-action 'none'"><title>New sign request | Atlanta Wholesale LED</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#1d1d1f;font:16px/1.5 system-ui,sans-serif}main{max-width:620px;margin:auto;padding:28px 18px 80px}h1{font-size:30px;letter-spacing:-.04em;margin:0 0 4px}p{margin:6px 0}.muted{color:#595960}label{display:block;font-size:14px;font-weight:650;margin:14px 0 4px}input,textarea{font:inherit;width:100%;padding:10px;border:1px solid #cbcbcf;border-radius:9px;background:white}textarea{min-height:110px;resize:vertical}button{font:inherit;font-weight:650;margin-top:18px;padding:11px 18px;border-radius:9px;border:0;background:#1d1d1f;color:white;cursor:pointer}button:disabled{opacity:.5}.card{background:white;border:1px solid #dedee4;border-radius:14px;padding:20px;margin-top:16px}.hp{position:absolute;left:-9999px}
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src https://byqzgilixiyvcxcszjrv.supabase.co; base-uri 'none'; form-action 'none'"><title>New sign request | Atlanta Wholesale LED</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141416;color:#f2f2f4;font:16px/1.5 "DM Sans",system-ui,sans-serif}main{max-width:520px;margin:auto;padding:40px 20px 80px}h1{font-size:30px;letter-spacing:-.03em;margin:0 0 4px}.mute{color:#9a9aa3;font-size:14px}label{display:block;font-size:12px;font-weight:600;color:#9a9aa3;margin:14px 0 4px}input,textarea{font:inherit;width:100%;padding:11px 12px;border:1px solid #3a3a41;border-radius:10px;background:#18181b;color:#f2f2f4}input:focus,textarea:focus{outline:2px solid #2f5bb3;border-color:#2f5bb3}textarea{min-height:90px;resize:vertical}button{font:inherit;font-weight:700;margin-top:18px;padding:12px 18px;border-radius:10px;border:0;background:#4d8dff;color:#0b1a33;cursor:pointer;width:100%}button:disabled{opacity:.5}.card{background:#202024;border:1px solid #2e2e34;border-radius:14px;padding:22px;margin-top:18px}.hp{position:absolute;left:-9999px}.wm{font-size:22px;font-weight:500;color:#f2f2f4;text-decoration:none}.wm b{font-weight:700;margin-left:6px}
 </style><script src="/intake.js" defer></script></head><body><main>
-<h1>New sign request</h1><p class="muted">Atlanta Wholesale LED · tell us about the sign and we'll take it from here. Photos can be texted to (678) 462-8061.</p>
+<a class="wm" href="/">awl<b>Jobs</b></a>
+<h1 style="margin-top:18px">New sign request</h1><p class="mute">Three things and we take it from here. Photos of the wall or sign: text them to (678) 462-8061.</p>
 <form id="f" class="card" novalidate>
-<label>Business name *<input name="business" required maxlength="120"></label>
-<label>Sign address *<input name="address" required maxlength="240" placeholder="Street, city, state"></label>
-<label>Your name<input name="client_name" maxlength="120"></label>
-<label>Phone *<input name="client_phone" type="tel" maxlength="40"></label>
-<label>Email<input name="client_email" type="email" maxlength="254"></label>
-<label>What kind of sign?<input name="sign_kind" maxlength="80" placeholder="LED screen · channel letters · gas price panels · face replacement…"></label>
-<label>Tell us about it<textarea name="what_they_want" maxlength="3000" placeholder="Size, the text or logo, lit or not, where on the building, how many signs…"></textarea></label>
+<label>Business name<input name="business" required maxlength="120" autocomplete="organization"></label>
+<label>Address of the sign<input name="address" required maxlength="240" placeholder="Street, city" autocomplete="street-address"></label>
+<label>Phone<input name="client_phone" type="tel" maxlength="40" autocomplete="tel"></label>
+<label>Anything else? <span style="font-weight:400">(optional)</span><textarea name="what_they_want" maxlength="3000" placeholder="LED screen, channel letters, gas price panels… size, where on the building"></textarea></label>
 <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
-<button type="submit">Send request</button>
-<p id="msg" class="muted" role="status"></p>
+<input type="hidden" name="client_name" value=""><input type="hidden" name="client_email" value=""><input type="hidden" name="sign_kind" value="">
+<button type="submit">Send</button>
+<p id="msg" class="mute" role="status"></p>
 </form>
 </main></body></html>
