@@ -80,7 +80,7 @@ Thank you,
 [COMPANY NAME]`};
  return {subject:'',body:''};
 }
-function renderPermitComposer(box,p,s){
+function renderPermitComposer(box,p,s,design){
  const key=permitDraftKey(p,s);
  let draft=permitDrafts.get(key);
  if(!draft){draft={kind:'jurisdiction',to:s.contact||'',cc:'',...permitTemplate('jurisdiction',p,s),edited:false};permitDrafts.set(key,draft);}
@@ -108,10 +108,36 @@ function renderPermitComposer(box,p,s){
  });
  copy.addEventListener('click',async()=>{
   const tmp=['To: '+to.value,...(cc.value?['CC: '+cc.value]:[]),'Subject: '+subject.value,'',body.value].join('\n');
-  try{await navigator.clipboard.writeText(tmp);feedback.textContent=draft.attachment?'Draft text copied. Download and attach the PDF separately when sending.':'Draft copied. Nothing was sent.';}catch{feedback.textContent='Clipboard unavailable. Select and copy the subject or message manually.';}
+  try{await navigator.clipboard.writeText(tmp);feedback.textContent=draft.attachment?(attachmentState()?'Draft text copied. The attached PDF is an earlier revision. Review the updated PDF before sending.':'Draft text copied. Download and attach the PDF separately when sending.'):'Draft copied. Nothing was sent.';}catch{feedback.textContent='Clipboard unavailable. Select and copy the subject or message manually.';}
  });
  const attachment=el('div',null,'permit-draft-attachment');
- draft.refreshAttachment=()=>{attachment.replaceChildren();if(!draft.attachment)return;const latest=designFiles.get(p.project||p.title);const older=!!latest&&draft.attachment.version<latest.version;const name=el('span','Attached in this tab: '+draft.attachment.name+(older?' · A newer PDF is available in Design & PDF.':''));const remove=el('button','Remove PDF');remove.type='button';remove.addEventListener('click',()=>{delete draft.attachment;draft.refreshAttachment();});const copyPdf=el('button','Download attached PDF');copyPdf.type='button';copyPdf.addEventListener('click',()=>{const old=URL.createObjectURL(draft.attachment.blob);const link=el('a');link.href=old;link.download=draft.attachment.name;attachment.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(old),30000);});attachment.append(name,copyPdf,remove);};draft.refreshAttachment();
+ const attachmentState=()=>{
+  if(!draft.attachment)return '';
+  if(draft.attachment.fingerprint!==design.fingerprint)return 'Earlier revision: design changed.';
+  return '';
+ };
+ draft.refreshAttachment=()=>{
+  attachment.replaceChildren();if(!draft.attachment)return;
+  const file=draft.attachment,state=attachmentState();
+  const name=el('span','Attached in this tab: '+file.name+(state?' · '+state:''));
+  const remove=el('button','Remove PDF');remove.type='button';
+  remove.addEventListener('click',()=>{delete draft.attachment;draft.refreshAttachment();});
+  const copyPdf=el('button',state?'Download earlier PDF':'Download attached PDF');copyPdf.type='button';
+  copyPdf.addEventListener('click',()=>{
+   const old=URL.createObjectURL(file.blob);const link=el('a');link.href=old;link.download=file.name;
+   attachment.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(old),30000);
+  });
+  attachment.append(name,copyPdf,remove);
+  if(state){
+   const replace=el('button','Generate and replace');replace.type='button';
+   replace.addEventListener('click',async()=>{
+    replace.disabled=true;feedback.textContent='Generating the updated PDF…';
+    feedback.textContent=await design.generateForOffice?.(key,file)||'Open Design & PDF to finish the sign details first.';
+    replace.disabled=false;
+   });
+   attachment.append(replace);
+  }
+ };draft.refreshAttachment();
  const buttons=el('div',null,'permit-compose-actions');buttons.append(action,copy);d.append(attachment,buttons,feedback);box.append(d);
 }
 
@@ -139,6 +165,9 @@ async function archiveRequest(project,token,action,name){
 
 
 const designFiles=new Map();
+const designFileKey=(p,draft)=>p.project||draft;
+const designFingerprint=values=>JSON.stringify(['project','line1','line2','color'].map(key=>values[key]||''));
+const refreshPermitAttachments=p=>{for(const s of p.sites||[])permitDrafts.get(permitDraftKey(p,s))?.refreshAttachment?.();};
 // Prefer a stored office-task ID; older imports lack one.
 const permitTransientKeys=new WeakMap();
 let permitTransientSequence=0;
@@ -159,41 +188,108 @@ function permitDraftKey(p,s){
  return JSON.stringify([project,office,duplicate?permitTransientKey(s):null]);
 }
 function clearDesignFiles(){for(const file of designFiles.values())URL.revokeObjectURL(file.url);designFiles.clear();}
-function renderTemplatePDF(host,p){
- const token=currentToken(),key=p.project||p.title;
- const form=el('form',null,'permit-pdf-form');
+function permitBriefInputs(text){
+ const fields={}; const conflict=new Set();
+ const labels={'project name':'project','sign text':'line1','letters':'line1','sign letters':'line1','line 1':'line1','line 2':'line2','sign face color':'color','face color':'color','color':'color'};
+ const colors={black:'#000000',white:'#ffffff',yellow:'#fecc03',red:'#d32228',blue:'#0055aa',green:'#197442',gray:'#777777',grey:'#777777'};
+ for(const row of String(text).split(/\r?\n/)){
+  const label=row.match(/^\s*(?:[-*]\s*)?([^:]{1,32}):\s*(.*?)\s*$/);
+  const key=label&&Object.hasOwn(labels,label[1].toLowerCase().trim())?labels[label[1].toLowerCase().trim()]:null;
+  if(!key||!label[2])continue;
+  let value=label[2].replace(/^["“](.*)["”]$/,'$1');
+  if(key==='color') value=/^#[0-9a-f]{6}$/i.test(value)?value.toLowerCase():Object.hasOwn(colors,value.toLowerCase())?colors[value.toLowerCase()]:'';
+  if(!value||value.length>(key==='project'?58:52)||!/^[ -~]+$/.test(value)||(Object.hasOwn(fields,key)&&fields[key]!==value))conflict.add(key);
+  else fields[key]=value;
+ }
+ for(const key of conflict)delete fields[key];
+ return {fields,conflict};
+}
+function renderTemplatePDF(host,p,draft){
+ const token=currentToken(),key=designFileKey(p,draft);
+ const transcript=el('div',null,'permit-design-thread');
+ transcript.setAttribute('aria-live','polite');
+ const greeting=el('p','Describe the sign or paste the wording from your brief. I’ll show a row for any details the PDF still needs.','permit-design-assistant');
+ if(draft.sent)transcript.append(el('p',draft.sent,'permit-design-user'),el('p',draft.reply,'permit-design-assistant'));
+ else transcript.append(greeting);
+ const note=el('p','Monument sign concept only. Not an engineered or permit-ready drawing. Briefs stay in this tab; no AI service is connected.','muted');
+ const prompt=el('textarea');prompt.rows=3;prompt.maxLength=4000;prompt.placeholder='Describe the sign…';prompt.setAttribute('aria-label','Describe the sign');prompt.value=draft.prompt||'';
+ prompt.addEventListener('input',()=>{draft.prompt=prompt.value;});
+ const example=el('p','To fill rows automatically: use Line 1:, Line 2:, and Face color: on separate lines.','muted');
+ const briefForm=el('form',null,'permit-design-composer');
+ const submitBrief=el('button','↑');submitBrief.type='submit';submitBrief.setAttribute('aria-label','Use sign brief');briefForm.append(prompt,submitBrief);
+ const form=el('form',null,'permit-pdf-form permit-design-fields');form.hidden=!draft.sent;
  const msg=el('p',null,'muted');msg.setAttribute('role','status');
- const field=(label,init,max,type='text')=>{
-  const wrap=el('label',label),input=el('input');input.type=type;input.value=init;input.maxLength=max;input.required=true;wrap.append(input);form.append(wrap);return input;
+ const rows={}, inputs={}, values={project:String(p.title||'').slice(0,58),line1:'',line2:'',color:'',...draft.values};
+ const field=(key,label,max,type='text')=>{
+  const wrap=el('label',label),input=el('input');input.type=type;input.value=draft.raw?.[key]??(type==='color'?'#fecc03':values[key]);input.maxLength=max;input.required=true;wrap.append(input);form.append(wrap);rows[key]=wrap;inputs[key]=input;return input;
  };
- host.append(el('h3','Monument sign PDF'),el('p','Design A · editable layout concept with a placeholder emblem. Not a permit drawing.','muted'));
- const name=field('Project name',String(p.title||'').slice(0,58),58);
- const line1=field('Sign text, line 1','',52);
- const line2=field('Sign text, line 2','',52);
- const color=field('Sign face color','#fecc03',7,'color');
- const button=el('button','Generate PDF');button.type='submit';form.append(button);
+ const heading=el('h3','Design assistant');host.append(heading,note,transcript,briefForm,example);
+ field('project','Project name',58);
+ field('line1','Sign lettering · Line 1',52);
+ field('line2','Sign lettering · Line 2',52);
+ const color=field('color','Sign face color · Confirm or change',7,'color');
+ const colorConfirm=el('button','Use this color');colorConfirm.type='button';rows.color.append(colorConfirm);
+ const review=el('p',null,'permit-design-summary');
+ const edit=el('button','Edit details');edit.type='button';
+ const button=el('button','Generate PDF');button.type='submit';form.append(review,edit,button);
  const result=el('div',null,'permit-pdf-result');
  host.append(form,msg,result);
- let revision=0, active=false;
- function invalidate(){revision++;result.replaceChildren();msg.textContent='Generate a new PDF to apply changes.';}
- form.addEventListener('input',invalidate);
- form.addEventListener('submit',async e=>{
-  e.preventDefault();if(active||token!==currentToken())return;
+ let revision=0, active=false, showAll=!!draft.showAll;
+ const remember=()=>{draft.prompt=prompt.value;draft.values={...values};draft.raw=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.value]));draft.showAll=showAll;};
+ const ready=key=>Boolean(values[key]);
+ const sync=(updateRows=false)=>{
+  const missing=Object.keys(rows).filter(k=>!ready(k));
+  if(updateRows)for(const key of Object.keys(rows))rows[key].hidden=!showAll&&ready(key);
+  review.textContent=Object.keys(values).filter(ready).map(key=>({project:'Project',line1:'Line 1',line2:'Line 2',color:'Face color'}[key])+': '+values[key]).join(' · ');
+  edit.textContent=showAll?'Show only missing':'Edit details';
+  button.disabled=active||missing.length>0;
+ };
+ function invalidate(){
+  const next=designFingerprint(values);
+  if(next===draft.fingerprint)return;
+  revision++;draft.fingerprint=next;result.replaceChildren();msg.textContent='';refreshPermitAttachments(p);
+ }
+ briefForm.addEventListener('submit',e=>{
+  e.preventDefault();
+  const text=prompt.value.trim();
+  if(!text)return;
+  const {fields,conflict}=permitBriefInputs(text);
+  for(const key of conflict){values[key]='';if(key!=='color')inputs[key].value='';}
+  for(const key of Object.keys(fields)){values[key]=fields[key];inputs[key].value=fields[key];}
+  draft.sent=text;draft.reply=conflict.size?'A detail was ambiguous or unsupported. Confirm it below.':'Review the extracted details and fill any open rows below. This template uses two lines of lettering.';
+  transcript.replaceChildren(el('p',draft.sent,'permit-design-user'),el('p',draft.reply,'permit-design-assistant'));
+  prompt.value='';form.hidden=false;showAll=false;invalidate();remember();sync(true);
+  (inputs[Object.keys(rows).find(k=>!ready(k))]||button).focus();
+ });
+ for(const key of ['project','line1','line2']){
+  inputs[key].addEventListener('input',()=>{const v=inputs[key].value.trim();values[key]=/^[ -~]+$/.test(v)&&v.length<=inputs[key].maxLength?v:'';invalidate();remember();sync();});
+ }
+ color.addEventListener('input',()=>{values.color=color.value;invalidate();remember();sync();});
+ colorConfirm.addEventListener('click',()=>{values.color=color.value;invalidate();remember();sync();button.focus();});
+ edit.addEventListener('click',()=>{showAll=!showAll;remember();sync(true);});
+ async function generateForOffice(officeKey,expectedAttachment){
+   if(!host.isConnected||token!==currentToken())return 'Reopen the project before generating the PDF.';
+   if(active)return 'A PDF is already being generated. Try again when it finishes.';
+   if(!Object.keys(values).every(ready))return 'Complete the missing details in Design & PDF first.';
   const at=++revision;
   const version=(designFiles.get(key)?.version||0)+1;
-  const data={project:name.value,line1:line1.value,line2:line2.value,color:color.value,version};
+  const data={...values,version};const fingerprint=designFingerprint(data);
   result.replaceChildren();active=true;button.disabled=true;msg.textContent='Generating PDF…';
   try {
    if(!window.AwlPermitDesign||!window.PDFLib||!window.fontkit)throw Error('PDF tools are unavailable. Refresh to retry.');
    const r=await fetch('/permit-assets/fonts.json');
    if(!r.ok)throw Error('Template fonts are unavailable.');
    const bytes=await window.AwlPermitDesign.generate(data,{PDFLib:window.PDFLib,fontkit:window.fontkit},await r.json());
-   if(at!==revision||token!==currentToken()||!host.isConnected)return;
+   if(at!==revision||token!==currentToken()||!host.isConnected)return 'Design or project changed during generation. Generate again.';
    const old=designFiles.get(key);if(old)URL.revokeObjectURL(old.url);
    const blob=new Blob([bytes],{type:'application/pdf'});
-   const file={blob,version,url:URL.createObjectURL(blob),name:(data.project.trim().replace(/[^a-z0-9.-]+/gi,'-').replace(/^-+|-+$/g,'')||'Project')+'-monument-design-A-v'+version+'.pdf'};
+   const file={blob,version,fingerprint,url:URL.createObjectURL(blob),name:(data.project.trim().replace(/[^a-z0-9.-]+/gi,'-').replace(/^-+|-+$/g,'')||'Project')+'-monument-design-A-v'+version+'.pdf'};
    designFiles.set(key,file);
-   for(const s of p.sites||[])permitDrafts.get(permitDraftKey(p,s))?.refreshAttachment?.();
+   const office=officeKey&&(p.sites||[]).find(s=>permitDraftKey(p,s)===officeKey);
+   const target=office&&permitDrafts.get(officeKey);
+   const replaced=!!target&&target.attachment===expectedAttachment;
+   if(replaced)target.attachment={name:file.name,blob,version,fingerprint};
+   refreshPermitAttachments(p);
    const open=el('a','Preview PDF');open.href=file.url;open.target='_blank';open.rel='noopener noreferrer';
    const save=el('a','Download PDF');save.href=file.url;save.download=file.name;
    result.append(open,save);
@@ -211,18 +307,28 @@ function renderTemplatePDF(host,p){
       if(token!==currentToken()||at!==revision||!host.isConnected)return;
       const s=officeChoices.get(sel.value), draft=selectedDraft();
       if(!s||!draft||permitDraftKey(p,s)!==sel.value)return;
-      draft.attachment={name:file.name,blob:file.blob,version:file.version};
+      draft.attachment={name:file.name,blob:file.blob,version:file.version,fingerprint:file.fingerprint};
       draft.refreshAttachment?.();syncAttach();
       msg.textContent='Attached to the '+s.authority+' draft in this tab. Nothing was sent.';
     });result.append(attach);
    }
-   msg.textContent='PDF ready. Preview before attaching.';
-  }catch(error){if(at===revision&&token===currentToken())msg.textContent=error instanceof Error?error.message:'Could not generate the PDF.';}
-  finally{active=false;button.disabled=false;}
- });
+   msg.textContent='PDF ready. Preview before sending.';
+   if(!officeKey)return msg.textContent;
+   return replaced?'Updated PDF attached to this office draft. Preview it before sending.':'PDF generated, but the office attachment changed. Review and attach it manually.';
+   }catch(error){
+    const reason=error instanceof Error?error.message:'Could not generate the PDF.';
+    if(at===revision&&token===currentToken())msg.textContent=reason;
+    return 'PDF not replaced: '+reason;
+   }finally{active=false;sync();}
+ }
+ draft.fingerprint=designFingerprint(values);
+ draft.generateForOffice=generateForOffice;
+ refreshPermitAttachments(p);
+ form.addEventListener('submit',e=>{e.preventDefault();void generateForOffice();});
+ sync(true);
 }
 
-function renderDesign(p,host){
+function renderDesign(p,host,draft){
  host.append(el('h3','Design & files'),el('p','Preview the job’s design images and supporting PDFs. Shared originals open after staff sign-in. If an original is still missing, you can preview your local copy.','muted'));
  const key=p.project||p.title;
  if(!localPermitFiles.has(key))localPermitFiles.set(key,new Map());
@@ -295,7 +401,7 @@ function renderDesign(p,host){
   pick.value='';show();
   info.textContent=added+' matched for preview.'+(skipped?' '+skipped+' skipped. Files must match an original filename and be JPG, PNG, WebP, GIF or PDF, 20 MB or less.':'');
  });
- const generator=el('section',null,'card');renderTemplatePDF(generator,p);host.append(generator,label,note,info,gallery);
+ const generator=el('section',null,'card');renderTemplatePDF(generator,p,draft);host.append(generator,label,note,info,gallery);
  host.activate=async()=>{
   if(loadStarted||!p.project||!token)return;loadStarted=true;
   try{
@@ -314,18 +420,49 @@ function renderWorkspace(list){
  const searchLabel=el('label',null,'permit-project-pick');const search=el('input');search.type='search';search.maxLength=120;search.placeholder='Project or address';
  searchLabel.append(el('span','Find a project'),search);
  const picker=el('label',null,'permit-project-pick');picker.append(el('span','Project'));const select=el('select');picker.append(select);
- const job=el('div');projects.append(searchLabel,picker,job);
+ const toolbar=el('div',null,'permit-selector-bar');toolbar.append(searchLabel,picker);
+ const job=el('div',null,'permit-job');projects.append(toolbar,job);
  const options=list.map((p,i)=>{
   const address=(p.sites||[]).find(s=>s.address)?.address||'';
   const ref=p.project?String(p.project).slice(-8):String(i+1);
   const duplicate=counts.get(normalize(p.title))>1;
   return {p,i,text:p.title+(duplicate?' · '+(address?address+' · ':'')+'Ref '+ref:''),key:normalize([p.title,address,ref].join(' '))};
  });
+ function buildBoard(){
+  const details=cardDetails('Project Status Board');
+  const board=el('div',null,'permit-status-board');
+  board.setAttribute('role','region');board.setAttribute('aria-label','Projects grouped by status');board.tabIndex=0;
+  const groups=new Map(['Not Started','In Progress','Awaiting Permit','Installation Scheduled','Completed'].map(stage=>[stage,[]]));
+  const q=normalize(search.value);
+  for(const opt of options){
+   if(q&&!opt.key.includes(q))continue;
+   const stage=opt.p.stage||'No status';
+   if(!groups.has(stage))groups.set(stage,[]);
+   groups.get(stage).push(opt);
+  }
+  for(const [stage,entries] of groups){
+   const column=el('section',null,'permit-board-column');
+   const heading=el('h4',stage+' · '+entries.length);
+   column.dataset.stage=normalize(stage);column.append(heading);
+   for(const opt of entries){
+    const card=el('button',opt.text);card.type='button';const selected=String(opt.i)===select.value;card.setAttribute('aria-pressed',String(selected));if(selected)card.className='selected';
+    card.addEventListener('click',()=>{select.value=String(opt.i);show();job.querySelector('.permit-project-page h2')?.focus();});
+    column.append(card);
+   }
+   board.append(column);
+  }
+  details.append(board);
+  return details;
+ }
+ let shownProject=null;
  function show(){
+  const next=select.value!==''?list[Number(select.value)]:null;
+  const board=job.querySelector('.permit-status-board')?.closest('details');
+  if(next&&next===shownProject&&board){const replacement=buildBoard();replacement.open=board.open;board.replaceWith(replacement);return;}
+  shownProject=next;
   job.replaceChildren();
   if(permitResizeCleanup){permitResizeCleanup();permitResizeCleanup=null;}
-  const p=select.value!==''?list[Number(select.value)]:null;
-  if(p)render(p,job);
+  if(next)render(next,job,'overview',buildBoard);
   else job.append(el('p','No matching projects. Try a shorter search.','muted'));
  }
  function filter(){
@@ -354,7 +491,7 @@ function permitTaskTime(value){if(!value)return 'Unknown';const d=new Date(value
 const permitTimers=new Set();
 setInterval(()=>{for(const item of permitTimers){if(!item.node.isConnected){permitTimers.delete(item);continue;}item.node.textContent='Open · '+permitTaskDuration(item.start,new Date(Date.now()+item.offset).toISOString());}},1000);
 function renderChecklist(host,p){
- const checklist=cardDetails('Checklist');checklist.open=true;
+ const checklist=cardDetails('To Do Timeline');checklist.open=true;
  const list=el('ul',null,'permit-tasks');const notice=el('p',null,'muted');notice.setAttribute('role','status');
  const form=el('form',null,'permit-task-add');const label=el('label','New task');const title=el('input');title.required=true;title.maxLength=180;label.append(title);
  const add=el('button','Add task');add.type='submit';add.disabled=true;form.append(label,add);checklist.append(list,notice,form);host.append(checklist);
@@ -398,25 +535,71 @@ function renderChecklist(host,p){
  current=fallback;show(current);if(p.project&&token)act('list');
 }
 
+// Key by the exact source record, not title. A fresh authorized list gets fresh records.
+const designBriefsByRecord=new WeakMap();
 let permitResizeCleanup=null;
-function render(source,job,initialPanel='overview') {
+function renderNotionPilot(host,p,token){
+ if(!p.project||!/\bj\s*&\s*j\b/i.test(p.title||''))return;
+ const report=cardDetails('Notion · read-only pilot');
+ const intro=el('p','Check this job against Notion without changing either copy.','muted');
+ const load=el('button','Check Notion');load.type='button';
+ const message=el('p',null,'muted');message.setAttribute('role','status');
+ const result=el('div');
+ const list=(label,items,format,coverage)=> {
+  const heading=el('h4',label);result.append(heading);
+  if(items===null){result.append(el('p','Not available in this check.','muted'));return;}
+  if(coverage==='partial')result.append(el('p','Partial results. Open Notion for the full record.','muted'));
+  if(!items?.length){result.append(el('p','None returned in this check.','muted'));return;}
+  const ul=el('ul');for(const item of items)ul.append(el('li',format(item)));result.append(ul);
+ };
+ load.addEventListener('click',async()=>{
+  if(!token||token!==currentToken())return;
+  load.disabled=true;message.textContent='Checking Notion…';result.replaceChildren();
+  try{
+   const r=await fetch('/.netlify/functions/permits-notion-pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:p.project,token}),cache:'no-store',signal:AbortSignal.timeout(20000)});
+   const data=await r.json();
+   if(!report.isConnected||token!==currentToken())return;
+   if(!r.ok){message.textContent=data.error||'Could not check Notion.';return;}
+   message.textContent='Read from Notion. No changes made.';
+   if(data.view)result.append(el('p','Saved view reference only: '+data.view.name+' ('+data.view.type+')','muted'));
+   list('Live project fields',data.fields,x=>x.label+': '+x.value,data.status?.fields);
+   list('Top-level page notes',data.notes,String,data.status?.notes);
+   list('Unresolved page comments from Notion',data.comments,x=>{
+    if(!x.date)return x.text;
+    const time=new Date(x.date);
+    return (Number.isNaN(time.getTime())?x.date:new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(time))+' · '+x.text;
+   },data.status?.comments);
+   result.append(el('p','Resolved comments and comments on individual blocks aren’t included.','muted'));
+   list('File names · Open originals in Notion',data.files,String,data.status?.files);
+   if(/^https:\/\/www\.notion\.so\/[\da-f]{32}$/.test(data.url)){
+    const a=el('a','Open original in Notion');a.href=data.url;a.target='_blank';a.rel='noopener noreferrer';result.append(a);
+   }
+  }catch{if(report.isConnected&&token===currentToken())message.textContent='Could not check Notion. Try again.';}
+  finally{load.disabled=false;}
+ });
+ report.append(intro,load,message,result);host.append(report);
+}
+
+function render(source,job,initialPanel='overview',projectBoard=null) {
   const token=currentToken();
   const temporary=permitOfficeDrafts.get(source.project)||[];
   const p={...source,sites:[...(source.sites||[]),...temporary]};
+  if(!designBriefsByRecord.has(source))designBriefsByRecord.set(source,{});
+  const design=designBriefsByRecord.get(source);
   const wide=window.matchMedia('(min-width:1100px)');
   const nav=el('div',null,'permit-job-nav');nav.setAttribute('aria-label','Job sections');
   const desk=el('div',null,'permit-workbench');
-  const sections={},buttons={};const open={outreach:initialPanel==='outreach',design:false};
+  const sections={},buttons={};const open={outreach:true,design:true};
   let center='overview',mobile=initialPanel;
-  const order=[['outreach','← Outreach'],['overview','Overview'],['activity','Activity'],['design','Design & PDF →']];
+  const order=[['design','← Design & PDF'],['overview','Project'],['activity','Activity'],['outreach','Permit Outreach →']];
   for(const [key,title] of order){
    const button=el('button',title);button.type='button';buttons[key]=button;nav.append(button);
-   sections[key]=el('section',null,'permit-job-panel workbench-'+key);sections[key].setAttribute('aria-label',title.replace(/[←→]/g,'').trim());
+   sections[key]=el('section',null,'permit-job-panel workbench-'+key);sections[key].setAttribute('aria-label',title.replace(/[←→]/g,'').trim());sections[key].tabIndex=0;
    const id='permit-panel-'+key;sections[key].id=id;button.setAttribute('aria-controls',id);
    button.addEventListener('click',()=>{if(wide.matches){if(key in open)open[key]=!open[key];else center=key;mobile=key;}else{mobile=mobile===key&&(key in open)?center:key;if(!(key in open))center=key;else open[key]=mobile===key;}draw();});
   }
   const draw=()=>{
-    const left=wide.matches&&open.outreach,right=wide.matches&&open.design;
+    const left=wide.matches&&open.design,right=wide.matches&&open.outreach;
     desk.dataset.side=left&&right?'both':left?'left':right?'right':'none';
     for(const k of Object.keys(sections)){
      const visible=wide.matches?(k in open?open[k]:k===center):k===mobile;
@@ -426,17 +609,26 @@ function render(source,job,initialPanel='overview') {
   };
   if(permitResizeCleanup)permitResizeCleanup();
   wide.addEventListener('change',draw);permitResizeCleanup=()=>wide.removeEventListener('change',draw);
-  desk.append(sections.outreach,sections.overview,sections.activity,sections.design);
+  desk.append(sections.design,sections.overview,sections.activity,sections.outreach);
   job.append(nav,desk);draw();
-  const top=el('section',null,'card');top.append(el('h2',p.title),el('span',p.stage,'pill'),el('p','Deposit paid: '+p.deposit),el('p','Project stage is separate from each permit’s status.','muted'));sections.overview.append(top);
-  const section=el('section');section.append(el('h3','Permit offices and email drafts'),el('p','Use the official forms and portal links to verify the office and recipient before drafting. Automatic contact lookup is not connected.','muted'));
+  const top=el('header',null,'permit-project-page');
+  const projectTitle=el('h2',p.title);projectTitle.tabIndex=-1;
+  top.append(el('p','Sign Projects / Project','muted'),projectTitle);
+  const properties=el('dl',null,'permit-project-properties');
+  for(const [label,value] of [['Status',p.stage],['Deposit paid',p.deposit],['Site address',p.address||p.sites.find(site=>site.address)?.address]]){
+    if(!value)continue;
+    properties.append(el('dt',label),el('dd',value));
+  }
+  top.append(properties);sections.overview.append(top);
+  if(projectBoard)sections.overview.append(projectBoard());
+  const section=el('section');section.append(el('h3','Permit Outreach'),el('p','Grok workflow templates. Check the official links to verify the office and recipient before drafting. No live Grok connection or automatic office lookup.','muted'));
   const grid=el('div',null,'grid');section.append(grid);
   for(const s of p.sites){
     const box=el('article',null,'card');box.append(el('h3',s.name),el('p',s.address),el('p',s.authority,'muted'));
     box.append(el('p',s.applicationIds.length?'Applications: '+s.applicationIds.join(' · '):'No application ID in the export.'));
     box.append(el('p','Current permit status was not exported. See dated activity.','muted'));
     if(s.contact)box.append(el('p','Permit contact: '+s.contact));
-    addLink(box,s.form,s.formUrl);addLink(box,s.portal,s.portalUrl);renderPermitComposer(box,p,s);grid.append(box);
+    addLink(box,s.form,s.formUrl);addLink(box,s.portal,s.portalUrl);renderPermitComposer(box,p,s,design);grid.append(box);
   }
   if(!p.sites.length)grid.append(el('p','No office is listed for this project yet. Add one to start an email draft or attach a PDF.','muted'));
   if(source.project&&token&&temporary.length<10){
@@ -456,24 +648,33 @@ function render(source,job,initialPanel='overview') {
       const item={officeTaskId:crypto.randomUUID(),authority:name,name,address,contact,applicationIds:[],portal:portalUrl?'Official source':'',portalUrl};
       permitOfficeDrafts.set(source.project,[...offices,item]);
       job.replaceChildren();
-      render(source,job,'outreach');
+      render(source,job,'outreach',projectBoard);
       const composer=job.querySelectorAll('.permit-composer').item(p.sites.length);
       if(composer)composer.open=true;
     });
     section.append(form);
   }
   sections.outreach.append(section);
-  const activity=cardDetails('Activity · '+p.events.length);activity.open=true;
+  const makeActivity=(open)=>{const activity=cardDetails('Discussions & activity · '+p.events.length);activity.open=open;
   const list=el('ol');for(const event of [...p.events].reverse()) {
     const entry=el('li');const date=el('time',formatDate(event.date));date.dateTime=event.date;
     entry.append(date,event.applicationIds.length?el('small',' · '+event.applicationIds.join(' / ')):el('small',' · Project'),el('p',event.sourceText));list.append(entry);
   }
-  activity.append(list,el('p','From the Notion job page. Separate discussion comments were not included.','muted'));sections.activity.append(activity);
+  activity.append(list,el('p','From the Notion job page. Separate discussion comments were not included.','muted'));return activity;};
+  sections.activity.append(makeActivity(true));top.after(makeActivity(false));
   renderChecklist(sections.overview,p);
-  const fields=cardDetails('Job fields · '+p.rows.length);const fieldGrid=el('div',null,'fields');
-  for(const f of p.rows){const row=el('div',null,'field');row.append(el('strong',f.category),el('p','Complete: '+(f.complete||'Not provided')),el('p','Pending: '+(f.pending||'Not provided'),'muted'));fieldGrid.append(row);}
-  fields.append(fieldGrid);sections.overview.append(fields);
-  renderDesign(p,sections.design);
+  const fields=cardDetails('Fill Out · '+p.rows.length);fields.open=true;
+  const table=el('table',null,'permit-notion-table'),head=el('thead'),titles=el('tr');
+  for(const label of ['Categories','Complete','Pending']){const th=el('th',label);th.scope='col';titles.append(th);}head.append(titles);table.append(head);
+  const body=el('tbody');
+  for(const f of p.rows){const row=el('tr');const name=el('th',f.category);name.scope='row';row.append(name,el('td',f.complete||'—'),el('td',f.pending||'—'));body.append(row);}
+  table.append(body);fields.append(table);sections.overview.insertBefore(fields,sections.overview.querySelector('.permit-tasks')?.closest('details')||null);
+  const refs=cardDetails('Files · '+(p.refs||[]).length);
+  const fileList=el('ul');for(const ref of p.refs||[])fileList.append(el('li',getFileName(ref.path)));
+  const goDesign=el('button','Open in Design & PDF');goDesign.type='button';goDesign.addEventListener('click',()=>{open.design=true;mobile='design';draw();buttons.design.focus();});
+  refs.append(fileList,goDesign);sections.overview.append(refs);
+  renderNotionPilot(sections.overview,p,token);
+  renderDesign(p,sections.design,design);
 }
 function currentToken(){try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token;}catch{return null;}}
 let request=0;
