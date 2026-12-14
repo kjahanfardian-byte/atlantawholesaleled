@@ -22,7 +22,6 @@ function rich(text){const f=document.createDocumentFragment();String(text||'').s
 /* ---------------- BOARD ---------------- */
 let JOBS=[];const closed=new Set(JSON.parse(localStorage.getItem('awl_jobs_closed')||'["Completed"]'));
 function renderBoard(){
- if(MS.on)return;
  $view.replaceChildren();
  const board=el('div',null,'board');
  for(const [s,color] of STATUS){const list=JOBS.filter(j=>j.status===s);const col=el('div',null,'col'+(closed.has(s)?' closed':''));const h=el('div',null,'colh');const dot=el('span',null,'dot');dot.style.background=color;h.append(dot,el('b',s),el('span',String(list.length),'n'),el('span',closed.has(s)?'▸':'▾','tw'));h.addEventListener('click',()=>{closed.has(s)?closed.delete(s):closed.add(s);localStorage.setItem('awl_jobs_closed',JSON.stringify([...closed]));renderBoard();});col.append(h);
@@ -40,7 +39,7 @@ async function openPanel(slug){$('popen').hidden=false;
  await loadJob(slug);
 }
 document.addEventListener('dragover',e=>{if($panel.classList.contains('on'))e.preventDefault();});document.addEventListener('drop',e=>{if($panel.classList.contains('on')&&!e.target.closest('.dropzone')){e.preventDefault();const dz=$panel.querySelector('.dropzone');if(dz){dz.dispatchEvent(new DragEvent('drop',{dataTransfer:e.dataTransfer,bubbles:true}));}}});
-function closePanel(){closeChat();$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;if(MS.on){history.replaceState(null,'','/jobs.html?mail=1');mailRefresh();}else{history.replaceState(null,'','/jobs.html');loadBoard();}}
+function closePanel(){closeChat();$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;if(MS.on){history.replaceState(null,'','/jobs.html?mail=1');mailRefresh();}else{history.replaceState(null,'','/jobs.html');}loadBoard();}
 $('pclose').addEventListener('click',closePanel);$scrim.addEventListener('click',closePanel);
 async function loadJob(slug){try{const d=await api('get',{slug});CUR=d.job;$pbody.replaceChildren(renderCard(CUR));const i=JOBS.findIndex(x=>x.id===CUR.id);if(i>=0){JOBS[i]={...JOBS[i],...CUR};renderBoard();}document.title=CUR.name+' | Jobs';}catch(e){$pbody.replaceChildren(el('p',e.message,'hint'));}}
 const refresh=()=>CUR?loadJob(CUR.slug):Promise.resolve();
@@ -198,8 +197,11 @@ function renderMail(j,mail){
 const MS={on:false,folder:'inbox',q:'',key:null,threads:[],jobs:[],unread:0};
 const short=e=>{const a=String(e||'').replace(/<[^>]+>/g,'').trim();const n=String(e||'').match(/^"?([^"<]+)"?\s*</);return n?n[1].trim():a.split('@')[0]||a;};
 const fmtWhen=s=>{const d=new Date(s);const now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString('en-US',{month:'short',day:'numeric'});};
+const $mdrawer=$('mdrawer'),$mbody=$('mbody');
+function closeMail(){MS.on=false;$mdrawer.classList.remove('on');for(const a of $nav.querySelectorAll('a[data-view]'))a.toggleAttribute('aria-current',a.dataset.view==='today');if(location.search.includes('mail=1'))history.replaceState(null,'','/jobs.html');}
+$('mclose').addEventListener('click',closeMail);
 async function renderMailView(){
- MS.on=true;$status.hidden=true;$view.replaceChildren();
+ MS.on=true;$mdrawer.classList.add('on');$mbody.replaceChildren();
  const w=el('div',null,'mail');const fold=el('div',null,'mfold');const list=el('div',null,'mlist');const read=el('div',null,'mread');w.append(fold,list,read);$view.append(w);
  const comp=el('button','✎ Compose','primary compose');comp.type='button';comp.addEventListener('click',()=>mailCompose(null,'new'));fold.append(comp);
  for(const [k,t] of [['inbox','Inbox'],['sent','Sent'],['jobs','Linked to jobs'],['archived','Archived']]){const b=el('button',null,'f');b.type='button';b.append(el('span',t));const n=el('span','','n');b.append(n);b.dataset.folder=k;b.addEventListener('click',()=>{MS.folder=k;MS.key=null;mailRefresh();});fold.append(b);}
@@ -285,7 +287,7 @@ function openNewPanel(){
    await loadBoard();history.pushState(null,'','/jobs.html?job='+encodeURIComponent(r.slug));$('popen').hidden=false;await openPanel(r.slug);}catch(e){msg.textContent=e.message;b.disabled=false;}});
 }
 $('fab').addEventListener('click',openNewPanel);
-for(const a of $nav.querySelectorAll('a[data-view]'))a.addEventListener('click',e=>{e.preventDefault();history.pushState(null,'',a.getAttribute('href'));load();});
+for(const a of $nav.querySelectorAll('a[data-view]'))a.addEventListener('click',e=>{e.preventDefault();if(a.dataset.view==='mail'&&MS.on){closeMail();return;}history.pushState(null,'',a.getAttribute('href'));load();});
 window.addEventListener('popstate',()=>load());
 
 /* ---------------- ROUTER ---------------- */
@@ -294,9 +296,10 @@ async function load(){
  for(const a of $nav.querySelectorAll('a[data-view]')){if((a.dataset.view==='today'&&!isNew&&!isMail)||(a.dataset.view==='new'&&isNew)||(a.dataset.view==='mail'&&isMail))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
  if(!token()){say('Sign in on the homepage (Staff workspace), then open Jobs.');$view.replaceChildren();return;}
  if(isNew){$status.hidden=true;await loadBoard();return openNewPanel();}
- if(isMail)return renderMailView();
+ if(isMail){if(!JOBS.length)await loadBoard();return renderMailView();}
+ closeMail();
  mailApi('threads',{folder:'inbox'}).then(r=>{const mn=$('mailn');if(mn)mn.textContent=r.unread?' '+r.unread:'';}).catch(()=>{});
  await loadBoard();
  if(slug)await openPanel(slug);
 }
-window.addEventListener('storage',e=>{if(e.key==='awl_session'||e.key===null)load();});window.addEventListener('keydown',e=>{if(e.key==='Escape'){if($chat.classList.contains('on'))closeChat();else if($panel.classList.contains('on'))closePanel();}});load();
+window.addEventListener('storage',e=>{if(e.key==='awl_session'||e.key===null)load();});window.addEventListener('keydown',e=>{if(e.key==='Escape'){if($chat.classList.contains('on'))closeChat();else if($panel.classList.contains('on'))closePanel();else if(MS.on)closeMail();}});load();
