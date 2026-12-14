@@ -335,7 +335,7 @@ async function openMeasure(j,f){
 
 /* ---------------- AUTO-FILE: a workflow file landed → AI says which stage it satisfies ---------------- */
 function autoFile(j,kind,name){
- openChat(j,null,null,'file-'+kind+'-'+Date.now().toString(36),'Filed: '+name,'A '+kindName(kind).toLowerCase()+' was just added to this job: "'+name+'". Which stage items does it satisfy (Design: pamphlet file / all signs drawn / inside the envelope; Permit: package built / sealed permit; Build: spec sheet)? Propose the stage scores, any Fill-out details it settles, the What\'s-happened line, and the next To-Do — then ask me to confirm. If something is unclear, ask in a numbered list.');
+ openChat(j,null,null,'file-'+kind+'-'+Date.now().toString(36),'Filed: '+name,'A '+kindName(kind).toLowerCase()+' was just added to this job: "'+name+'". Which stage items does it satisfy (Design: pamphlet file / all signs drawn / inside the envelope; Permit: package built / sealed permit; Build: spec sheet)? Reply now with a proposal (stage scores it earns, any Fill-out details it settles, the What\'s-happened line, the next To-Do). Do not ask intake questions first — anything still missing goes in todo_add for the right person. If the file is a draft with placeholders, still credit the pamphlet-file item and add a To-Do to finalize it.');
 }
 
 /* ---------------- BUILD DESIGN ---------------- */
