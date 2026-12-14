@@ -38,7 +38,7 @@ function renderToday(jobs){
  if(!jobs.length)grid.append(el('p','No jobs yet.','mute'));
  board.append(grid);$view.append(board);
  const g=el('div',null,'grid2');$view.append(g);
- const table=(title,rows,cols,empty)=>{const c=el('section',null,'card');c.append(el('h2',title));if(!rows.length){c.append(el('p',empty,'mute'));return c;}const t=el('table');const tr=el('tr');for(const h of cols)tr.append(el('th',h[0]));t.append(el('thead')).append(tr);const tb=el('tbody');for(const r of rows){const row=el('tr');for(const h of cols){const td=el('td');const v=h[1](r);if(v instanceof Node)td.append(v);else td.textContent=v??'—';row.append(td);}tb.append(row);}t.append(tb);c.append(t);return c;};
+ const table=(title,rows,cols,empty)=>{const c=el('section',null,'card');c.append(el('h2',title));if(!rows.length){c.append(el('p',empty,'mute'));return c;}const t=el('table');const th=el('thead');const tr=el('tr');for(const h of cols)tr.append(el('th',h[0]));th.append(tr);t.append(th);const tb=el('tbody');for(const r of rows){const row=el('tr');for(const h of cols){const td=el('td');const v=h[1](r);if(v instanceof Node)td.append(v);else td.textContent=v??'—';row.append(td);}tb.append(row);}t.append(tb);c.append(t);return c;};
  const link=j=>{const a=el('a',j.name);a.href='/jobs.html?job='+encodeURIComponent(j.slug);return a;};
  const week=Date.now()-7*864e5;
  g.append(table('Stalled 7+ days',live.filter(j=>Date.parse(j.updated_at)<week),[['Job',link],['Owner',j=>el('span',j.owner_now,ownerCls(j.owner_now))],['Last touched',j=>fmtDate(j.updated_at)]],'Nothing stalled.'));
