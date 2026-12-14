@@ -159,19 +159,20 @@ async function chatLoad(seed){
  if(seed==null)seed=CH.seed||'';
  if(CH.blank){$cmsgs.replaceChildren(addMsg('system','New email — fill it in below, or tell me what to write and I\u2019ll draft it.'));showProposal({summary:'Blank email',email:{to:CH.blank.to||'',subject:CH.blank.subject||'',body:CH.blank.body||''}});CH.blank=null;return;}
  $cmsgs.replaceChildren(addMsg('system','Loading…'));$cprop.hidden=true;
- try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
+ try{if(seed){CH.seed='';$cmsgs.replaceChildren();await chatSend(seed,false,true);return;}
+  const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
   if(r.messages&&r.messages.length){renderMsgs(r.messages,r.provider==='chatgpt'?'ChatGPT':'Claude');}
   else{$cmsgs.replaceChildren();await chatSend(seed||'',false);}
  }catch(e){$cmsgs.replaceChildren(addMsg('system',e.message));if(/API key/i.test(e.message))$cmsgs.append(keyBox());}
 }
 function renderMsgs(list,who){
  $cmsgs.replaceChildren();let last=null;
- for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text||(m.image_urls&&m.image_urls.length))addMsg(m.role,text,who,m.image_urls);}
+ for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line|A [a-z ]+ was just added to this job)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text||(m.image_urls&&m.image_urls.length))addMsg(m.role,text,who,m.image_urls);}
  if(last)showProposal(last);else $cprop.hidden=true;
 }
-async function chatSend(text,reset){
+async function chatSend(text,reset,quiet){
  const t=text!=null?text:$cinput.value.trim();const imgs=CH.pending.map(p=>p.path);const locals=CH.pending.map(p=>p.local);if(!reset&&!t&&!imgs.length&&$cmsgs.children.length)return;
- $cinput.value='';if(t||imgs.length)addMsg('user',t,null,locals);CH.pending=[];renderPending();const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
+ $cinput.value='';if((t||imgs.length)&&!quiet)addMsg('user',t,null,locals);CH.pending=[];renderPending();const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
  try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset,images:imgs});if(imgs.length&&CH.job)refresh();w.remove();const who=r.provider==='chatgpt'?'ChatGPT':'Claude';if(reset){renderMsgs(r.messages||[],who);}else{if(r.assistant)addMsg('assistant',r.assistant,who);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
  catch(e){w.textContent=e.message;if(/API key/i.test(e.message))$cmsgs.append(keyBox());}finally{$('csend').disabled=false;$cinput.focus();}
 }
