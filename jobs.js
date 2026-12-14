@@ -2,7 +2,7 @@
 const API='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs';
 const AI='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs-ai';
 const $=id=>document.getElementById(id);
-const $status=$('status'), $view=$('view'), $nav=$('nav'), $panel=$('panel'), $pbody=$('pbody'), $scrim=$('scrim'), $mscrim=$('mscrim'), $modal=$('modal');
+const $status=$('status'), $view=$('view'), $nav=$('nav'), $panel=$('panel'), $pbody=$('pbody'), $scrim=$('scrim');
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
 const token=()=>{try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token||null;}catch{return null;}};
 const STATUS=[['Not Started','#8a8a92'],['In Progress','#4d8dff'],['Awaiting Permit','#ffcf5c'],['Installation Scheduled','#ff9f5c'],['Completed','#3ddc84']];
@@ -14,7 +14,7 @@ const tier=s=>{if(s.na)return 'n';const p=s.total?s.score/s.total:0;return p>=1?
 const ownerCls=o=>'pill '+String(o||'').toLowerCase().replace(/[^a-z]/g,'');
 function say(text){$status.hidden=false;$status.textContent=text;}
 async function call(url,action,payload){const t=token();if(!t)throw Error('Sign in to the Staff workspace first.');const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({token:t,action,...payload})});const d=await r.json().catch(()=>({}));if(r.status===401)throw Error('Staff sign-in required — go to the homepage, sign in, and come back.');if(!r.ok)throw Error((d.error||'Request failed')+(d.detail?' — '+d.detail:''));return d;}
-const api=(a,p={})=>call(API,a,p), ai=(p={})=>call(AI,'task',p);
+const api=(a,p={})=>call(API,a,p), ai=(p={})=>call(AI,'chat',p);
 function rich(text){const f=document.createDocumentFragment();String(text||'').split(/(`[^`]+`)/).forEach(p=>{if(p.startsWith('`')&&p.endsWith('`'))f.append(el('code',p.slice(1,-1)));else if(p)f.append(document.createTextNode(p));});return f;}
 
 /* ---------------- BOARD ---------------- */
@@ -36,7 +36,7 @@ async function openPanel(slug){
  history.replaceState(null,'','/jobs.html?job='+encodeURIComponent(slug));
  await loadJob(slug);
 }
-function closePanel(){$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;history.replaceState(null,'','/jobs.html');loadBoard();}
+function closePanel(){closeChat();$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;history.replaceState(null,'','/jobs.html');loadBoard();}
 $('pclose').addEventListener('click',closePanel);$scrim.addEventListener('click',closePanel);
 async function loadJob(slug){try{const d=await api('get',{slug});CUR=d.job;$pbody.replaceChildren(renderCard(CUR));const i=JOBS.findIndex(x=>x.id===CUR.id);if(i>=0){JOBS[i]={...JOBS[i],...CUR};renderBoard();}document.title=CUR.name+' | Jobs';}catch(e){$pbody.replaceChildren(el('p',e.message,'hint'));}}
 const refresh=()=>loadJob(CUR.slug);
@@ -46,7 +46,7 @@ function renderCard(j){
  const w=el('div');
  const head=el('div',null,'card');const h=el('div',null,'head');h.append(el('h1',j.name));const pills=el('div',null,'pills');pills.append(el('span',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'pill'),el('span',j.owner_now,ownerCls(j.owner_now)),el('span',j.status,'pill'),el('span','Permit: '+j.permit_status,'pill'));h.append(pills);head.append(h);
  const nl=el('p',null,'nextline');nl.append(el('b','Next: '),document.createTextNode(j.next_action||'—'));head.append(nl);w.append(head);
- w.append(renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j),renderLog(j),renderStages(j));
+ w.append(renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>mailHost.replaceChildren(renderMail(j,r.mail||[]))).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
  return w;
 }
 function renderFillOut(j){
@@ -65,7 +65,7 @@ function renderTodo(j){
  const c=el('div',null,'card');c.append(el('h2','To Do Timeline'));c.append(el('p','Click a line. Yours asks you the question and Claude files the answer; Claude’s runs itself; ChatGPT’s gives you the prompt.','hint'));
  const items=Array.isArray(j.todo)?j.todo:[];const ul=el('ul',null,'todo');
  items.forEach((it,i)=>{const li=el('li',null,it.done?'done':'');const box=el('input');box.type='checkbox';box.checked=!!it.done;box.addEventListener('click',e=>{e.stopPropagation();it.done=box.checked;li.className=it.done?'done':'';api('save',{id:j.id,todo:items,...(it.done?{event:'Done: '+it.text.slice(0,120)}:{})}).catch(e=>alert(e.message));});
-  const s=el('span');if(it.who)s.append(el('b',it.who+': '));s.append(rich(it.text));li.append(box,s);const who=whoOf(it.who);if(who)li.append(el('span',who==='kusha'?'you':who,ownerCls(who)));li.addEventListener('click',()=>taskDialog(j,items,i));ul.append(li);});
+  const s=el('span',null,'t');if(it.who)s.append(el('b',it.who+': '));s.append(rich(it.text));li.append(box,s);const who=whoOf(it.who);if(who)li.append(el('span',who==='kusha'?'you':who,ownerCls(who)));li.addEventListener('click',()=>taskDialog(j,items,i));ul.append(li);});
  if(!items.length)ul.append(el('li','Nothing open.','mute'));c.append(ul);
  const row=el('div',null,'row');row.style.marginTop='8px';const who=el('select');for(const o of ['Kusha','Claude','ChatGPT','Installer','Customer',''])who.append(Object.assign(el('option',o||'(no owner)'),{value:o}));who.style.flex='0 0 auto';who.style.width='auto';const text=el('input');text.placeholder='Add a line…';const add=el('button','Add','sm');add.type='button';row.append(who,text,add);c.append(row);
  const go=()=>{const t=text.value.trim();if(!t)return;items.push({who:who.value,text:t,done:false});api('save',{id:j.id,todo:items}).then(refresh).catch(e=>alert(e.message));};add.addEventListener('click',go);text.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
@@ -108,34 +108,59 @@ function renderStages(j){
  return c;
 }
 
-/* ---------------- TASK DIALOG (AI) ---------------- */
-function closeModal(){$mscrim.classList.remove('on');$modal.replaceChildren();}
-$mscrim.addEventListener('click',e=>{if(e.target===$mscrim)closeModal();});
-function taskDialog(j,items,i){
- const it=items[i];const who=whoOf(it.who);$modal.replaceChildren();
- const x=el('button','✕','ghost sm');x.type='button';x.style.float='right';x.addEventListener('click',closeModal);$modal.append(x);
- $modal.append(el('h2',it.text));const w=el('div',null,'who');if(it.who)w.append(el('span',it.who,ownerCls(who)));$modal.append(w);
- const out=el('div');const msg=el('p',null,'hint');
- const finish=r=>{const box=el('div',null,'reply');box.textContent=r.reply||'Filed.';if(r.questions&&r.questions.length){const ul=el('ul');for(const q of r.questions)ul.append(el('li',q));box.append(el('p','Claude needs:'),ul);}out.replaceChildren(box);const ok=el('button','Done','primary');ok.type='button';ok.style.marginTop='10px';ok.addEventListener('click',()=>{closeModal();refresh();});out.append(ok);};
- const markDone=()=>{it.done=true;api('save',{id:j.id,todo:items,event:'Done: '+it.text.slice(0,120)}).then(()=>{closeModal();refresh();}).catch(e=>msg.textContent=e.message);};
- if(who==='claude'){
-  $modal.append(el('p','Claude does this itself — research, filing, rescoring — and asks you only what the site can answer.','hint'));
-  const row=el('div',null,'row');const run=el('button','Run with Claude','primary');run.type='button';const done=el('button','Mark done','ghost');done.type='button';row.append(run,done);$modal.append(row,msg,out);
-  run.addEventListener('click',async()=>{run.disabled=true;msg.textContent='Working… this can take a minute.';try{const r=await ai({id:j.id,task_index:i,mode:'run'});msg.textContent='';finish(r);}catch(e){msg.textContent=e.message;run.disabled=false;}});done.addEventListener('click',markDone);
- }else if(who==='chatgpt'){
-  const prompt=`Job: ${j.name}\nAddress: ${j.address||''}\nSign: ${j.what_they_want||''}\nTask: ${it.text}\nCode findings / envelope: ${(j.code_findings&&j.code_findings.bullets||[]).map(b=>(b.label?b.label+': ':'')+b.text).join(' | ')||'see card'}\nDeliver a PDF pamphlet named <Business>_Pamphlet_v1.pdf.`;
-  $modal.append(el('p','Paste this into ChatGPT (AWL project), then drop the PDF it makes under Files as Pamphlet.','hint'));const ta=el('textarea');ta.value=prompt;ta.rows=8;$modal.append(ta);
-  const row=el('div',null,'row');row.style.marginTop='8px';const cp=el('button','Copy prompt');cp.type='button';cp.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(ta.value);msg.textContent='Copied.';}catch{msg.textContent='Select and copy manually.';}});
-  const done=el('button','Mark done','primary');done.type='button';done.addEventListener('click',markDone);row.append(cp,done);$modal.append(row,msg,out);
- }else{
-  $modal.append(el('p','Answer in plain words. Claude files it into the right fields, rescores the stage, and logs one line.','hint'));
-  const ta=el('textarea');ta.placeholder='e.g. "Both big panels and both strips, LED" · "Jason’s email is j@…" · "Side wall faces the parking lot"';ta.rows=4;$modal.append(ta);
-  const up=el('div',null,'row');up.style.marginTop='8px';const kind=el('select');kind.style.flex='0 0 auto';kind.style.width='auto';for(const [v,t] of KINDS)kind.append(Object.assign(el('option',t),{value:v}));const f=el('input');f.type='file';f.multiple=true;f.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf,.zip,.svg';up.append(el('span','Attach:','hint'),kind,f);$modal.append(up);
-  const row=el('div',null,'row');row.style.marginTop='10px';const send=el('button','Send to Claude','primary');send.type='button';const done=el('button','Just mark done','ghost');done.type='button';row.append(send,done);$modal.append(row,msg,out);
-  send.addEventListener('click',async()=>{const a=ta.value.trim();if(!a&&!f.files.length){msg.textContent='Type an answer or attach a file.';return;}send.disabled=true;try{const names=[...f.files].map(x=>x.name);for(const file of [...f.files]){msg.textContent='Uploading '+file.name+'…';await uploadFile(j,file,kind.value,null);}msg.textContent='Claude is filing it…';const r=await ai({id:j.id,task_index:i,mode:'answer',answer:a||('Attached '+names.join(', ')+' as '+kind.value)});msg.textContent='';finish(r);}catch(e){msg.textContent=e.message;send.disabled=false;}});
-  done.addEventListener('click',markDone);
- }
- $mscrim.classList.add('on');
+/* ---------------- AI CHAT (side drawer) ---------------- */
+const $chat=$('chat'), $cmsgs=$('cmsgs'), $cprop=$('cprop'), $cinput=$('cinput'), $ctitle=$('ctitle');
+let CH={job:null,items:null,index:null,key:null,provider:localStorage.getItem('awl_ai_provider')||'claude',proposal:null};
+function closeChat(){$chat.classList.remove('on');$panel.classList.remove('with-chat');CH.job=null;}
+$('cclose').addEventListener('click',closeChat);
+$('pclaude').addEventListener('click',()=>setProvider('claude'));$('pgpt').addEventListener('click',()=>setProvider('chatgpt'));
+$('creset').addEventListener('click',()=>{if(!CH.job)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
+function setProvider(p){CH.provider=p;localStorage.setItem('awl_ai_provider',p);$('pclaude').setAttribute('aria-pressed',String(p==='claude'));$('pgpt').setAttribute('aria-pressed',String(p==='chatgpt'));if(CH.job)chatLoad();}
+function addMsg(role,text){const d=el('div',text,'msg '+(role==='user'?'me':role==='assistant'?'ai':'sys'));$cmsgs.append(d);$cmsgs.scrollTop=$cmsgs.scrollHeight;return d;}
+function openChat(j,items,index,key,title,seed){
+ CH={...CH,job:j,items,index,key,proposal:null};$ctitle.textContent=title;setProvider(CH.provider);
+ $chat.classList.add('on');$panel.classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
+ chatLoad(seed);
+}
+async function chatLoad(seed){
+ $cmsgs.replaceChildren(addMsg('system','Loading…'));$cprop.hidden=true;
+ try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
+  if(r.messages&&r.messages.length){renderMsgs(r.messages);}
+  else{$cmsgs.replaceChildren();await chatSend(seed||'',false);}
+ }catch(e){$cmsgs.replaceChildren(addMsg('system',e.message));}
+}
+function renderMsgs(list){
+ $cmsgs.replaceChildren();let last=null;
+ for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text)addMsg(m.role,text);}
+ if(last)showProposal(last);else $cprop.hidden=true;
+}
+async function chatSend(text,reset){
+ const t=text!=null?text:$cinput.value.trim();if(!reset&&!t&&$cmsgs.children.length)return;
+ $cinput.value='';if(t)addMsg('user',t);const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
+ try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();if(reset){renderMsgs(r.messages||[]);}else{if(r.assistant)addMsg('assistant',r.assistant);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
+ catch(e){w.textContent=e.message;}finally{$('csend').disabled=false;$cinput.focus();}
+}
+$('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chatSend();}});
+function showProposal(p){
+ CH.proposal=p;$cprop.hidden=false;$cprop.replaceChildren();
+ $cprop.append(el('h4',p.email?'Email draft — send it?':'Good? This is what gets filed:'),el('div',p.summary||'(no summary)','sum'));
+ if(p.email){const em=el('div',null,'em');const to=el('input');to.value=p.email.to||CH.job.client_email||'';const sub=el('input');sub.value=p.email.subject||'';const body=el('textarea');body.value=p.email.body||'';const l1=el('label','To'),l2=el('label','Subject'),l3=el('label','Message');l1.append(to);l2.append(sub);l3.append(body);em.append(l1,l2,l3);$cprop.append(em);
+  const row=el('div',null,'row');row.style.marginTop='10px';const send=el('button','Send email','primary');send.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(send,no,msg);$cprop.append(row);
+  send.addEventListener('click',async()=>{send.disabled=true;msg.textContent='Sending…';try{await call(AI,'send_email',{id:CH.job.id,email:{to:to.value.trim(),subject:sub.value.trim(),body:body.value}});const rest={...p};delete rest.email;if(Object.keys(rest.fields||{}).length||rest.event||rest.todo_done||rest.todo_add||rest.stages)await call(AI,'apply',{id:CH.job.id,proposal:{...rest,event:rest.event||''},provider:CH.provider});addMsg('system','Sent to '+to.value.trim()+'.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;send.disabled=false;}});
+  no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
+  return;}
+ const d=el('details');d.append(el('summary','Show the exact changes'));const pre=el('pre');const show={...p};delete show.summary;pre.textContent=JSON.stringify(show,null,1);d.append(pre);$cprop.append(d);
+ const row=el('div',null,'row');row.style.marginTop='8px';const yes=el('button','Yes — file it','primary');yes.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(yes,no,msg);$cprop.append(row);
+ yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{id:CH.job.id,proposal:p,provider:CH.provider});addMsg('system','Filed'+(r.changed&&r.changed.length?': '+r.changed.filter(k=>k!=='todo'&&k!=='last_ai_update').join(', '):'')+'.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
+ no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
+}
+function taskDialog(j,items,i){const it=items[i];openChat(j,items,i,'todo-'+i,(it.who?it.who+': ':'')+it.text,'');}
+function renderMail(j,mail){
+ const c=el('div',null,'card');const h=el('div',null,'row');h.append(el('h2','Mail'));const comp=el('button','Compose email','sm');comp.type='button';comp.style.marginLeft='auto';comp.addEventListener('click',()=>{const what=window.prompt('What should the email do? (e.g. "send Jason the quote", "ask the county if a face swap needs a permit")');if(!what)return;openChat(j,null,null,'email-'+Date.now().toString(36),'Email: '+what,'Draft this email for me: '+what);});h.append(comp);c.append(h);
+ if(!mail.length){c.append(el('p','No email matched to this job yet. Mail to patrick@atlantawholesaleled.com that mentions the business, address or client shows up here.','hint'));return c;}
+ const ul=el('ul',null,'mail');ul.style.listStyle='none';ul.style.padding='0';
+ for(const m of mail){const li=el('li');li.append(el('span',m.direction==='out'?'→':'←','dir'),el('b',(m.direction==='out'?m.to_email:m.from_email)||''),document.createTextNode(' · '+(m.subject||'(no subject)')+' · '+fmtDate(m.created_at)));li.title=(m.text_body||'').slice(0,400);li.addEventListener('click',()=>openChat(j,null,null,'mail-'+m.id,'Email: '+(m.subject||'(no subject)'),'Assess this email and tell me what it means for the job and what to file or reply:\n\nFrom: '+m.from_email+'\nTo: '+m.to_email+'\nSubject: '+m.subject+'\n\n'+(m.text_body||'')));ul.append(li);}
+ c.append(ul);return c;
 }
 
 /* ---------------- NEW ---------------- */
@@ -158,4 +183,4 @@ async function load(){
  await loadBoard();
  if(slug)await openPanel(slug);
 }
-window.addEventListener('storage',e=>{if(e.key==='awl_session'||e.key===null)load();});window.addEventListener('keydown',e=>{if(e.key==='Escape'){if($mscrim.classList.contains('on'))closeModal();else if($panel.classList.contains('on'))closePanel();}});load();
+window.addEventListener('storage',e=>{if(e.key==='awl_session'||e.key===null)load();});window.addEventListener('keydown',e=>{if(e.key==='Escape'){if($chat.classList.contains('on'))closeChat();else if($panel.classList.contains('on'))closePanel();}});load();
