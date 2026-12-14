@@ -344,7 +344,7 @@ async function openDesign(j,f){
  const img=new Image();img.crossOrigin='anonymous';try{await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(Error('Could not load image'));img.src=f.url;});}catch(e){mz.remove();alert(e.message);return;}
  cv.width=img.naturalWidth;cv.height=img.naturalHeight;const ctx=cv.getContext('2d');
  const meta=f.meta||{};let boxes=(meta.design&&meta.design.boxes)||[];let scale=meta.design&&meta.design.scale||null; // scale: {x1,y1,x2,y2,inches}
- let sel=null,mode='box',drag=null,check=null,renderUrl=null,renderPath=null,lastRenderPath=null;
+ let sel=null,mode='box',drag=null,check=null,renderUrl=null,renderPath=null,lastRenderPath=null,status='';
  const pxPerIn=()=>{if(!scale||!scale.inches)return null;const dx=(scale.x2-scale.x1)*cv.width,dy=(scale.y2-scale.y1)*cv.height;return Math.hypot(dx,dy)/scale.inches;};
  const inches=b=>{const k=pxPerIn();if(!k)return null;return {w:b.w*cv.width/k,h:b.h*cv.height/k};};
  const sqft=(w,h)=>Math.round(w*h/144*10)/10;
@@ -380,25 +380,25 @@ async function openDesign(j,f){
   if(!boxes.length)side.append(el('div','No boxes yet.','hint'));
   if(check&&check.overall)side.append(el('div','Overall: '+(check.overall.combined_sqft||'')+' sq ft combined · '+(check.overall.count_ok?'count ok':'sign count over cap')+(check.overall.notes?' — '+check.overall.notes:''),'chk '+(check.overall.count_ok?'ok':'no')));
   if(renderUrl){side.append(el('h3','Render'));const im=el('img',null,'prev');im.src=renderUrl;side.append(im);}
-  const steps=el('div',null,'steps');const msg=el('div',null,'hint');
-  const mk=(label,fn,cls)=>{const b=el('button',label,cls||'sm');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;const old=b.textContent;b.textContent=old+' …';try{await fn(b);}catch(e){msg.textContent=e.message;}b.disabled=false;b.textContent=old;draw();});steps.append(b);return b;};
-  mk('1 · Check the code (Claude)',async()=>{if(!boxes.length)throw Error('Draw at least one box.');const k=pxPerIn();const r=await call(DESIGN,'check',{id:j.id,boxes:boxes.map(b=>{const d=inches(b);return {n:b.n,prompt:b.prompt,w_in:d?d.w:0,h_in:d?d.h:0};}),scale:!!k});check=r.check;msg.textContent='Checked.';});
-  mk('2 · Render into the photo (ChatGPT image)',async(btn)=>{if(!boxes.length)throw Error('Draw at least one box.');msg.textContent='Preparing image + mask…';
+  const steps=el('div',null,'steps');const msg=el('div',status,'hint');const setMsg=t=>{status=t;msg.textContent=t;};
+  const mk=(label,fn,cls)=>{const b=el('button',label,cls||'sm');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;const old=b.textContent;b.textContent=old+' …';try{await fn(b);}catch(e){setMsg('✕ '+e.message);}b.disabled=false;b.textContent=old;draw();});steps.append(b);return b;};
+  mk('1 · Check the code (Claude)',async()=>{if(!boxes.length)throw Error('Draw at least one box.');const k=pxPerIn();const r=await call(DESIGN,'check',{id:j.id,boxes:boxes.map(b=>{const d=inches(b);return {n:b.n,prompt:b.prompt,w_in:d?d.w:0,h_in:d?d.h:0};}),scale:!!k});check=r.check;setMsg('Checked.');});
+  mk('2 · Render into the photo (ChatGPT image)',async(btn)=>{if(!boxes.length)throw Error('Draw at least one box.');setMsg('Preparing image + mask…');
    // letterbox to an OpenAI size so image and mask match exactly
    const land=cv.width>=cv.height;const TW=land?1536:1024,TH=land?1024:1536;const s=Math.min(TW/cv.width,TH/cv.height);const dw=Math.round(cv.width*s),dh=Math.round(cv.height*s),ox=Math.floor((TW-dw)/2),oy=Math.floor((TH-dh)/2);
    const bc=document.createElement('canvas');bc.width=TW;bc.height=TH;const bx=bc.getContext('2d');bx.fillStyle='#808080';bx.fillRect(0,0,TW,TH);bx.drawImage(img,ox,oy,dw,dh);
    const mc=document.createElement('canvas');mc.width=TW;mc.height=TH;const mx=mc.getContext('2d');mx.fillStyle='#000';mx.fillRect(0,0,TW,TH);for(const b of boxes)mx.clearRect(ox+b.x*dw,oy+b.y*dh,b.w*dw,b.h*dh);
    const toFile=(c,name)=>new Promise(res=>c.toBlob(bl=>res(new File([bl],name,{type:'image/png'})),'image/png'));
    const tag=Date.now().toString(36);const baseP=await uploadFile(j,await toFile(bc,'design-base-'+tag+'.png'),'other',null,{event:false});const maskP=await uploadFile(j,await toFile(mc,'design-mask-'+tag+'.png'),'other',null,{event:false});
-   msg.textContent='Rendering (30–60 s)…';const r=await call(DESIGN,'render',{id:j.id,base_path:baseP,mask_path:maskP,boxes:boxes.map(b=>{const d=inches(b);return {n:b.n,prompt:b.prompt,text:b.text||'',w_in:d?d.w:0,h_in:d?d.h:0};}),size:land?'1536x1024':'1024x1536'});
+   setMsg('Rendering (30–60 s)…');const r=await call(DESIGN,'render',{id:j.id,base_path:baseP,mask_path:maskP,boxes:boxes.map(b=>{const d=inches(b);return {n:b.n,prompt:b.prompt,text:b.text||'',w_in:d?d.w:0,h_in:d?d.h:0};}),size:land?'1536x1024':'1024x1536'});
    // crop the letterbox padding back out, replace the stored render with the cropped one
    const ri=new Image();ri.crossOrigin='anonymous';await new Promise((res,rej)=>{ri.onload=res;ri.onerror=rej;ri.src=r.url;});const cc=document.createElement('canvas');cc.width=dw;cc.height=dh;cc.getContext('2d').drawImage(ri,ox,oy,dw,dh,0,0,dw,dh);
    const cropped=await toFile(cc,(j.business||'sign').replace(/[^\w]+/g,'_')+'_design_render.png');await uploadFile(j,cropped,'render',boxes.length===1?1:null,{event:false});
-   renderUrl=URL.createObjectURL(cropped);lastRenderPath=r.path;msg.textContent='Rendered. Filed under Files → Render.';await refresh();
+   renderUrl=URL.createObjectURL(cropped);lastRenderPath=r.path;setMsg('Rendered. Filed under Files → Render.');await refresh();
    const d=await api('get',{id:j.id});const pad=(d.job.files||[]).find(x=>x.path===r.path);if(pad)await api('file_delete',{file_id:pad.id});for(const pth of [baseP,maskP]){const t=(d.job.files||[]).find(x=>x.path===pth);if(t)await api('file_delete',{file_id:t.id});}await refresh();});
   mk('3 · File the design (Claude proposes → you confirm)',async()=>{const spec=boxes.map(b=>{const d=inches(b);return 'Sign '+b.n+': '+(b.prompt||'sign')+(d?' — '+Math.round(d.w)+' × '+Math.round(d.h)+' in ('+sqft(d.w,d.h)+' sq ft)':' — size not set');}).join('; ');mz.remove();openChat(j,null,null,'design-'+Date.now().toString(36),'Design: '+f.name,'A design was drawn on '+f.name+' and '+(renderUrl?'rendered':'not yet rendered')+'. Spec: '+spec+'. Code check: '+(check?JSON.stringify(check):'not run')+'. File this: Fill-out "Sign Design (Sizing)" with the spec, Design stage score (all signs drawn, inside the envelope; Kusha approval pending), the What\'s-happened line, and add the To-Do "Kusha: approve the design → pamphlet". Propose it; ask if anything is unclear.');});
-  mk('4 · Pamphlet draft (PDF in the 599 format)',async()=>{msg.textContent='Building the PDF…';const signs=boxes.map(b=>{const d=inches(b);return {n:b.n,title:b.prompt||j.sign_kind||'Sign',w_in:d?d.w:0,h_in:d?d.h:0,price:null};});const r=await call(DESIGN,'pamphlet',{id:j.id,signs,check});msg.textContent='Pamphlet draft filed ('+r.pages+' pages).';await refresh();mz.remove();autoFile(j,'pamphlet',r.name);});
-  const close=el('button','Close','ghost');close.type='button';close.style.marginTop='10px';close.addEventListener('click',()=>{saveMeta();mz.remove();});steps.append(msg,close);side.append(steps);
+  mk('4 · Pamphlet draft (PDF in the 599 format)',async()=>{setMsg('Building the PDF…');const signs=boxes.map(b=>{const d=inches(b);return {n:b.n,title:b.prompt||j.sign_kind||'Sign',w_in:d?d.w:0,h_in:d?d.h:0,price:null};});const r=await call(DESIGN,'pamphlet',{id:j.id,signs,check});setMsg('Pamphlet draft filed ('+r.pages+' pages).');await refresh();mz.remove();autoFile(j,'pamphlet',r.name);});
+  const close=el('button','Close','ghost');close.type='button';close.style.marginTop='10px';close.addEventListener('click',()=>{saveMeta();mz.remove();});steps.append(close,msg);side.append(steps);
  }
  draw();
  const esc=e=>{if(e.key==='Escape'){saveMeta();mz.remove();window.removeEventListener('keydown',esc);}};window.addEventListener('keydown',esc);
