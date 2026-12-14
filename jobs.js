@@ -22,6 +22,7 @@ function rich(text){const f=document.createDocumentFragment();String(text||'').s
 /* ---------------- BOARD ---------------- */
 let JOBS=[];const closed=new Set(JSON.parse(localStorage.getItem('awl_jobs_closed')||'["Completed"]'));
 function renderBoard(){
+ if(MS.on)return;
  $view.replaceChildren();
  const board=el('div',null,'board');
  for(const [s,color] of STATUS){const list=JOBS.filter(j=>j.status===s);const col=el('div',null,'col'+(closed.has(s)?' closed':''));const h=el('div',null,'colh');const dot=el('span',null,'dot');dot.style.background=color;h.append(dot,el('b',s),el('span',String(list.length),'n'),el('span',closed.has(s)?'▸':'▾','tw'));h.addEventListener('click',()=>{closed.has(s)?closed.delete(s):closed.add(s);localStorage.setItem('awl_jobs_closed',JSON.stringify([...closed]));renderBoard();});col.append(h);
