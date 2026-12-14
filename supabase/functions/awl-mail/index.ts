@@ -59,7 +59,7 @@ Deno.serve(async (req:Request)=>{
     ms.sort((a,b)=>a.created_at<b.created_at?-1:1);const last=ms[ms.length-1];const first=ms[0];
     const people=[...new Set(ms.flatMap((m:any)=>[addr(m.from_email),addr(m.to_email)]).filter(e=>e&&!ours(e)))];
     const jobId=ms.map((m:any)=>m.job_id).find(Boolean)||null;
-    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||"").replace(/\s+/g," ").slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),ids:ms.map((m:any)=>m.id)};
+    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||String(last.html_body||"").replace(/<style[\s\S]*?<\/style>/gi,"")).replace(/<[^>]+>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim().slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),ids:ms.map((m:any)=>m.id)};
    });
    threads.sort((a,b)=>a.last_at<b.last_at?1:-1);
    return threads;
