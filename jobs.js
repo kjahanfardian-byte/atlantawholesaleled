@@ -62,7 +62,7 @@ function renderFillOut(j){
 }
 function whoOf(w){const s=String(w||'').toLowerCase();if(s.includes('claude')||s.includes('grok'))return 'claude';if(s.includes('chatgpt'))return 'chatgpt';if(s.includes('installer')||s.includes('andy'))return 'installer';if(s.includes('customer'))return 'customer';if(s.includes('kusha'))return 'kusha';return '';}
 function renderTodo(j){
- const c=el('div',null,'card');c.append(el('h2','To Do Timeline'));c.append(el('p','Click a line. Yours asks you the question and Claude files the answer; Claude’s runs itself; ChatGPT’s gives you the prompt.','hint'));
+ const c=el('div',null,'card');c.append(el('h2','To Do Timeline'));c.append(el('p','Click a line to open it in chat. Answer, let it propose, say yes — it files itself.','hint'));
  const items=Array.isArray(j.todo)?j.todo:[];const ul=el('ul',null,'todo');
  items.forEach((it,i)=>{const li=el('li',null,it.done?'done':'');const box=el('input');box.type='checkbox';box.checked=!!it.done;box.addEventListener('click',e=>{e.stopPropagation();it.done=box.checked;li.className=it.done?'done':'';api('save',{id:j.id,todo:items,...(it.done?{event:'Done: '+it.text.slice(0,120)}:{})}).catch(e=>alert(e.message));});
   const s=el('span',null,'t');if(it.who)s.append(el('b',it.who+': '));s.append(rich(it.text));li.append(box,s);const who=whoOf(it.who);if(who)li.append(el('span',who==='kusha'?'you':who,ownerCls(who)));li.addEventListener('click',()=>taskDialog(j,items,i));ul.append(li);});
