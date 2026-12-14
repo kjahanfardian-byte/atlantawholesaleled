@@ -1,6 +1,7 @@
 'use strict';
 const API='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs';
 const AI='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs-ai';
+const MAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-mail';
 const $=id=>document.getElementById(id);
 const $status=$('status'), $view=$('view'), $nav=$('nav'), $panel=$('panel'), $pbody=$('pbody'), $scrim=$('scrim');
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
@@ -14,7 +15,7 @@ const tier=s=>{if(s.na)return 'n';const p=s.total?s.score/s.total:0;return p>=1?
 const ownerCls=o=>'pill '+String(o||'').toLowerCase().replace(/[^a-z]/g,'');
 function say(text){$status.hidden=false;$status.textContent=text;}
 async function call(url,action,payload){const t=token();if(!t)throw Error('Sign in to the Staff workspace first.');const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({token:t,action,...payload})});const d=await r.json().catch(()=>({}));if(r.status===401)throw Error('Staff sign-in required — go to the homepage, sign in, and come back.');if(!r.ok)throw Error((d.error||'Request failed')+(d.detail?' — '+d.detail:''));return d;}
-const api=(a,p={})=>call(API,a,p), ai=(p={})=>call(AI,'chat',p);
+const api=(a,p={})=>call(API,a,p), ai=(p={})=>call(AI,'chat',p), mailApi=(a,p={})=>call(MAIL,a,p);
 function rich(text){const f=document.createDocumentFragment();String(text||'').split(/(`[^`]+`)/).forEach(p=>{if(p.startsWith('`')&&p.endsWith('`'))f.append(el('code',p.slice(1,-1)));else if(p)f.append(document.createTextNode(p));});return f;}
 
 /* ---------------- BOARD ---------------- */
@@ -36,10 +37,11 @@ async function openPanel(slug){
  history.replaceState(null,'','/jobs.html?job='+encodeURIComponent(slug));
  await loadJob(slug);
 }
+document.addEventListener('dragover',e=>{if($panel.classList.contains('on'))e.preventDefault();});document.addEventListener('drop',e=>{if($panel.classList.contains('on')&&!e.target.closest('.dropzone')){e.preventDefault();const dz=$panel.querySelector('.dropzone');if(dz){dz.dispatchEvent(new DragEvent('drop',{dataTransfer:e.dataTransfer,bubbles:true}));}}});
 function closePanel(){closeChat();$panel.classList.remove('on');$scrim.classList.remove('on');CUR=null;history.replaceState(null,'','/jobs.html');loadBoard();}
 $('pclose').addEventListener('click',closePanel);$scrim.addEventListener('click',closePanel);
 async function loadJob(slug){try{const d=await api('get',{slug});CUR=d.job;$pbody.replaceChildren(renderCard(CUR));const i=JOBS.findIndex(x=>x.id===CUR.id);if(i>=0){JOBS[i]={...JOBS[i],...CUR};renderBoard();}document.title=CUR.name+' | Jobs';}catch(e){$pbody.replaceChildren(el('p',e.message,'hint'));}}
-const refresh=()=>loadJob(CUR.slug);
+const refresh=()=>CUR?loadJob(CUR.slug):Promise.resolve();
 
 /* ---------------- CARD (Notion order) ---------------- */
 function renderCard(j){
@@ -87,7 +89,13 @@ function renderFiles(j){
  if(docs.length){c.append(el('h3','Documents'));const g=el('div',null,'docs');for(const f of docs){const d=el('div',null,'file');d.append(el('div',f.type==='application/pdf'?'PDF':'FILE','pdf'));const a=el('a',f.name);if(f.url){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';}d.append(a,el('small',kindName(f.kind)),rm(f));g.append(d);}c.append(g);}
  if(!files.length)c.append(el('p','No files yet.','mute'));
  const up=el('div',null,'row');up.style.marginTop='12px';const kind=el('select');kind.style.flex='0 0 auto';kind.style.width='auto';for(const [v,t] of KINDS)kind.append(Object.assign(el('option',t),{value:v}));const sign=el('input');sign.type='number';sign.min='1';sign.max='9';sign.placeholder='Sign #';sign.style.flex='0 0 84px';sign.style.minWidth='0';const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf,.zip,.svg';const msg=el('span',null,'hint');up.append(kind,sign,pick,msg);c.append(up);
- pick.addEventListener('change',async()=>{const list=[...pick.files];pick.value='';for(const f of list){msg.textContent='Uploading '+f.name+'…';try{await uploadFile(j,f,kind.value,sign.value?Number(sign.value):null);}catch(e){msg.textContent=e.message;return;}}await refresh();});
+ let kindTouched=false;kind.addEventListener('change',()=>{kindTouched=true;});
+ const guessKind=f=>kindTouched?kind.value:(f.type.startsWith('image/')?'before':f.type==='application/pdf'?'pamphlet':'other');
+ const sendAll=async list=>{for(const f of list){msg.textContent='Uploading '+f.name+'…';try{await uploadFile(j,f,guessKind(f),sign.value?Number(sign.value):null);}catch(e){msg.textContent=e.message;return;}}await refresh();};
+ pick.addEventListener('change',async()=>{const list=[...pick.files];pick.value='';await sendAll(list);});
+ c.classList.add('dropzone');c.append(el('div','Drag photos or PDFs anywhere on this card to upload — images file as Before photos, PDFs as Pamphlet, unless you pick a type above.','dz'));
+ let depth=0;c.addEventListener('dragenter',e=>{e.preventDefault();depth++;c.classList.add('over');});c.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';});c.addEventListener('dragleave',()=>{depth=Math.max(0,depth-1);if(!depth)c.classList.remove('over');});
+ c.addEventListener('drop',async e=>{e.preventDefault();depth=0;c.classList.remove('over');const list=[...(e.dataTransfer.files||[])].filter(f=>/\.(png|jpe?g|webp|gif|pdf|zip|svg)$/i.test(f.name));if(!list.length){msg.textContent='Drop photos, PDFs, zips or SVGs.';return;}await sendAll(list);});
  return c;
 }
 async function uploadFile(j,file,kind,sign){const s=await api('upload',{id:j.id,kind,name:file.name});const put=await fetch(s.put,{method:'PUT',body:file,headers:{'Content-Type':s.type,'x-upsert':'false'}});if(!put.ok)throw Error('Upload failed ('+put.status+')');await api('upload_done',{id:j.id,path:s.path,kind,name:file.name,size:file.size,sign_no:sign||null});}
@@ -110,21 +118,24 @@ function renderStages(j){
 
 /* ---------------- AI CHAT (side drawer) ---------------- */
 const $chat=$('chat'), $cmsgs=$('cmsgs'), $cprop=$('cprop'), $cinput=$('cinput'), $ctitle=$('ctitle');
-let CH={job:null,items:null,index:null,key:null,provider:localStorage.getItem('awl_ai_provider')||'claude',proposal:null};
-function closeChat(){$chat.classList.remove('on');$panel.classList.remove('with-chat');CH.job=null;}
+let CH={job:null,thread:null,items:null,index:null,key:null,provider:localStorage.getItem('awl_ai_provider')||'claude',proposal:null,replyTo:null,blank:null};
+const aiTarget=()=>({id:CH.job?CH.job.id:undefined,thread_key:CH.thread||undefined});
+function closeChat(){$chat.classList.remove('on');$panel.classList.remove('with-chat');document.querySelector('main').classList.remove('with-chat');CH.job=null;CH.thread=null;}
 $('cclose').addEventListener('click',closeChat);
 $('pclaude').addEventListener('click',()=>setProvider('claude'));$('pgpt').addEventListener('click',()=>setProvider('chatgpt'));
-$('creset').addEventListener('click',()=>{if(!CH.job)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
-function setProvider(p){CH.provider=p;localStorage.setItem('awl_ai_provider',p);$('pclaude').setAttribute('aria-pressed',String(p==='claude'));$('pgpt').setAttribute('aria-pressed',String(p==='chatgpt'));if(CH.job)chatLoad();}
+$('creset').addEventListener('click',()=>{if(!CH.job&&!CH.thread)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
+function setProvider(p){CH.provider=p;localStorage.setItem('awl_ai_provider',p);$('pclaude').setAttribute('aria-pressed',String(p==='claude'));$('pgpt').setAttribute('aria-pressed',String(p==='chatgpt'));if(CH.job||CH.thread)chatLoad();}
 function addMsg(role,text,who){const d=el('div',null,'msg '+(role==='user'?'me':role==='assistant'?'ai':'sys'));if(role==='assistant')d.append(el('span',who||(CH.provider==='chatgpt'?'ChatGPT':'Claude'),'who'));d.append(document.createTextNode(text));$cmsgs.append(d);$cmsgs.scrollTop=$cmsgs.scrollHeight;return d;}
-function openChat(j,items,index,key,title,seed){
- CH={...CH,job:j,items,index,key,proposal:null};$ctitle.textContent=title;setProvider(CH.provider);
- $chat.classList.add('on');$panel.classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
- chatLoad(seed);
+function openChat(j,items,index,key,title,seed,thread){
+ CH={...CH,job:j,thread:thread||null,items,index,key,proposal:null};$ctitle.textContent=title;
+ $chat.classList.add('on');if(j)$panel.classList.add('with-chat');document.querySelector('main').classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
+ CH.seed=seed||'';setProvider(CH.provider);
 }
 async function chatLoad(seed){
+ if(seed==null)seed=CH.seed||'';
+ if(CH.blank){$cmsgs.replaceChildren(addMsg('system','New email — fill it in below, or tell me what to write and I\u2019ll draft it.'));showProposal({summary:'Blank email',email:{to:CH.blank.to||'',subject:CH.blank.subject||'',body:CH.blank.body||''}});CH.blank=null;return;}
  $cmsgs.replaceChildren(addMsg('system','Loading…'));$cprop.hidden=true;
- try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
+ try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
   if(r.messages&&r.messages.length){renderMsgs(r.messages,r.provider==='chatgpt'?'ChatGPT':'Claude');}
   else{$cmsgs.replaceChildren();await chatSend(seed||'',false);}
  }catch(e){$cmsgs.replaceChildren(addMsg('system',e.message));if(/API key/i.test(e.message))$cmsgs.append(keyBox());}
@@ -137,21 +148,27 @@ function renderMsgs(list,who){
 async function chatSend(text,reset){
  const t=text!=null?text:$cinput.value.trim();if(!reset&&!t&&$cmsgs.children.length)return;
  $cinput.value='';if(t)addMsg('user',t);const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
- try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();const who=r.provider==='chatgpt'?'ChatGPT':'Claude';if(reset){renderMsgs(r.messages||[],who);}else{if(r.assistant)addMsg('assistant',r.assistant,who);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
+ try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();const who=r.provider==='chatgpt'?'ChatGPT':'Claude';if(reset){renderMsgs(r.messages||[],who);}else{if(r.assistant)addMsg('assistant',r.assistant,who);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
  catch(e){w.textContent=e.message;if(/API key/i.test(e.message))$cmsgs.append(keyBox());}finally{$('csend').disabled=false;$cinput.focus();}
 }
 $('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chatSend();}});
 function showProposal(p){
  CH.proposal=p;$cprop.hidden=false;$cprop.replaceChildren();
- $cprop.append(el('h4',p.email?'Email draft — send it?':'Good? This is what gets filed:'),el('div',p.summary||'(no summary)','sum'));
+ $cprop.append(el('h4',p.email?'Email draft — send it?':p.create_job?'Good? Create this job:':'Good? This is what gets filed:'),el('div',p.summary||'(no summary)','sum'));
  if(p.email){const em=el('div',null,'em');const to=el('input');to.value=p.email.to||(CH.replyTo&&CH.replyTo.to)||CH.job.client_email||'';const sub=el('input');sub.value=p.email.subject||(CH.replyTo&&CH.replyTo.subject)||'';const body=el('textarea');body.value=p.email.body||'';const l1=el('label','To'),l2=el('label','Subject'),l3=el('label','Message');l1.append(to);l2.append(sub);l3.append(body);em.append(l1,l2,l3);$cprop.append(em);
   const row=el('div',null,'row');row.style.marginTop='10px';const send=el('button','Send email','primary');send.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(send,no,msg);$cprop.append(row);
-  send.addEventListener('click',async()=>{send.disabled=true;msg.textContent='Sending…';try{await call(AI,'send_email',{id:CH.job.id,email:{to:to.value.trim(),subject:sub.value.trim(),body:body.value},in_reply_to:CH.replyTo?CH.replyTo.id:undefined});const rest={...p};delete rest.email;if(Object.keys(rest.fields||{}).length||rest.event||rest.todo_done||rest.todo_add||rest.stages)await call(AI,'apply',{id:CH.job.id,proposal:{...rest,event:rest.event||''},provider:CH.provider});addMsg('system','Sent to '+to.value.trim()+'.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;send.disabled=false;}});
+  send.addEventListener('click',async()=>{send.disabled=true;msg.textContent='Sending…';try{
+   if(CH.thread||!CH.job)await mailApi('send',{to:to.value.trim(),cc:(CH.replyTo&&CH.replyTo.cc)||'',subject:sub.value.trim(),body:body.value,in_reply_to:CH.replyTo?CH.replyTo.id:undefined,job_id:CH.job?CH.job.id:undefined});
+   else await call(AI,'send_email',{id:CH.job.id,email:{to:to.value.trim(),subject:sub.value.trim(),body:body.value},in_reply_to:CH.replyTo?CH.replyTo.id:undefined});
+   const rest={...p};delete rest.email;if(Object.keys(rest.fields||{}).length||rest.event||rest.todo_done||rest.todo_add||rest.stages||rest.create_job||rest.link_job){const r=await call(AI,'apply',{...aiTarget(),proposal:{...rest,event:rest.event||''},provider:CH.provider});if(r.created_slug)addMsg('system','Job created: /jobs.html?job='+r.created_slug);}
+   addMsg('system','Sent to '+to.value.trim()+'.');$cprop.hidden=true;if(CH.job)await refresh();if(MS.on)await mailRefresh();}catch(e){msg.textContent=e.message;send.disabled=false;}});
   no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
   return;}
  const d=el('details');d.append(el('summary','Show the exact changes'));const pre=el('pre');const show={...p};delete show.summary;pre.textContent=JSON.stringify(show,null,1);d.append(pre);$cprop.append(d);
  const row=el('div',null,'row');row.style.marginTop='8px';const yes=el('button','Yes — file it','primary');yes.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(yes,no,msg);$cprop.append(row);
- yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{id:CH.job.id,proposal:p,provider:CH.provider});const ch=(r.changed||[]).filter(k=>k!=='todo'&&k!=='last_ai_update');addMsg('system',ch.length?'Filed: '+ch.join(', ')+'.':'Filed — To-Do updated.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
+ yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{...aiTarget(),proposal:p,provider:CH.provider});const ch=(r.changed||[]).filter(k=>k!=='todo'&&k!=='last_ai_update');
+   if(r.created_slug){const d=addMsg('system','Job created — ');const a=el('a','open it →');a.href='/jobs.html?job='+r.created_slug;d.append(a);}else addMsg('system',ch.includes('linked')?'Thread linked to the job.':ch.length?'Filed: '+ch.join(', ')+'.':'Filed — To-Do updated.');
+   $cprop.hidden=true;if(CH.job)await refresh();if(MS.on)await mailRefresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
  no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
 }
 function keyBox(){
@@ -174,6 +191,64 @@ function renderMail(j,mail){
  c.append(ul);return c;
 }
 
+
+/* ---------------- MAIL (Gmail-style) ---------------- */
+const MS={on:false,folder:'inbox',q:'',key:null,threads:[],jobs:[],unread:0};
+const short=e=>{const a=String(e||'').replace(/<[^>]+>/g,'').trim();const n=String(e||'').match(/^"?([^"<]+)"?\s*</);return n?n[1].trim():a.split('@')[0]||a;};
+const fmtWhen=s=>{const d=new Date(s);const now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString('en-US',{month:'short',day:'numeric'});};
+async function renderMailView(){
+ MS.on=true;$status.hidden=true;$view.replaceChildren();
+ const w=el('div',null,'mail');const fold=el('div',null,'mfold');const list=el('div',null,'mlist');const read=el('div',null,'mread');w.append(fold,list,read);$view.append(w);
+ const comp=el('button','✎ Compose','primary compose');comp.type='button';comp.addEventListener('click',()=>mailCompose(null,'new'));fold.append(comp);
+ for(const [k,t] of [['inbox','Inbox'],['sent','Sent'],['jobs','Linked to jobs'],['archived','Archived']]){const b=el('button',null,'f');b.type='button';b.append(el('span',t));const n=el('span','','n');b.append(n);b.dataset.folder=k;b.addEventListener('click',()=>{MS.folder=k;MS.key=null;mailRefresh();});fold.append(b);}
+ const acct=el('div',null,'acct');acct.append(el('b','patrick@atlantawholesaleled.com'),document.createTextNode('live · replies forward to Gmail'),el('br'),el('b','futureledsigns1810@gmail.com'),document.createTextNode('not connected yet'));fold.append(acct);
+ const srch=el('div',null,'srch');const q=el('input');q.type='search';q.placeholder='Search mail';q.value=MS.q;let tmr;q.addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(()=>{MS.q=q.value;mailRefresh();},250);});srch.append(q);list.append(srch);
+ const rows=el('div',null,'mrows');rows.id='mrows';list.append(rows);
+ read.id='mread';read.append(el('div','Select a conversation','mempty'));
+ await mailRefresh();
+}
+async function mailRefresh(){
+ const rows=$('mrows');if(!rows)return;
+ try{const r=await mailApi('threads',{folder:MS.folder,q:MS.q});MS.threads=r.threads||[];MS.jobs=r.jobs||[];MS.unread=r.unread||0;}catch(e){rows.replaceChildren(el('p',e.message,'hint'));return;}
+ const mn=$('mailn');if(mn)mn.textContent=MS.unread?' '+MS.unread:'';
+ for(const b of document.querySelectorAll('.mfold button.f')){b.setAttribute('aria-current',String(b.dataset.folder===MS.folder));if(b.dataset.folder==='inbox')b.querySelector('.n').textContent=MS.unread||'';}
+ rows.replaceChildren();if(!MS.threads.length)rows.append(el('p','Nothing here.','hint')).style.padding='14px';
+ for(const t of MS.threads){const d=el('div',null,'mrow'+(t.unread?' unread':''));d.setAttribute('aria-current',String(t.key===MS.key));
+  const who=el('div',null,'who');who.textContent=(t.last_from==='me'?'me':short(t.people[0]||t.last_from))+(t.count>1?' ':'');if(t.count>1)who.append(el('span','('+t.count+')','cnt'));
+  const sub=el('div',null,'sub');sub.textContent=t.subject;if(t.job_name)sub.append(el('span',t.job_name,'jc'));
+  d.append(who,el('div',fmtWhen(t.last_at),'d'),sub,el('div',t.snippet,'snip'));d.addEventListener('click',()=>mailOpen(t.key));rows.append(d);}
+ if(MS.key)await mailOpen(MS.key,true);
+}
+async function mailOpen(key,quiet){
+ MS.key=key;const read=$('mread');if(!read)return;for(const d of document.querySelectorAll('.mrow'))d.setAttribute('aria-current','false');
+ if(!quiet)read.replaceChildren(el('div','Loading…','mempty'));
+ let r;try{r=await mailApi('thread',{key});}catch(e){read.replaceChildren(el('div',e.message,'mempty'));return;}
+ const t=r.thread,msgs=r.messages||[];read.replaceChildren();
+ const mh=el('div',null,'mh');mh.append(el('h2',t.subject));
+ const link=el('select');link.append(Object.assign(el('option','— not linked to a job —'),{value:''}));for(const j of MS.jobs)link.append(Object.assign(el('option',j.name),{value:j.id}));link.value=t.job_id||'';link.title='Link this conversation to a job';link.addEventListener('change',async()=>{try{await mailApi('link_job',{key,job_id:link.value||null});await mailRefresh();}catch(e){alert(e.message);}});mh.append(link);
+ if(t.job_id){const a=el('a','open job ↗','hint');a.href='/jobs.html?job='+(MS.jobs.find(j=>j.id===t.job_id)||{}).slug;mh.append(a);}
+ const arch=el('button',t.archived?'Unarchive':'Archive','ghost sm');arch.type='button';arch.addEventListener('click',async()=>{await mailApi('archive',{key,archived:!t.archived});MS.key=null;await mailRefresh();$('mread').replaceChildren(el('div','Select a conversation','mempty'));});mh.append(arch);
+ read.append(mh);
+ const box=el('div',null,'mmsgs');for(const [i,m] of msgs.entries()){const d=el('div',null,'mmsg'+(m.direction==='out'?' out':'')+(i<msgs.length-1?' closed':''));const mm=el('div',null,'mm');mm.append(el('b',m.direction==='out'?'Atlanta Wholesale LED (me)':short(m.from_email)),el('span','to '+String(m.to_email||'').replace(/<[^>]+>/g,'').trim()+(m.cc_email?' · cc '+m.cc_email:''),'to'),el('span',new Date(m.created_at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'d'));mm.addEventListener('click',()=>d.classList.toggle('closed'));
+  const body=m.text_body||String(m.html_body||'').replace(/<style[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+\n/g,'\n').trim()||'(empty)';d.append(mm,el('div',body,'mb'));box.append(d);}
+ read.append(box);
+ const last=[...msgs].reverse().find(m=>m.direction==='in')||msgs[msgs.length-1];
+ const act=el('div',null,'mact');
+ const mk=(t,fn,cls)=>{const b=el('button',t,cls||'sm');b.type='button';b.addEventListener('click',fn);act.append(b);return b;};
+ mk('↩ Reply',()=>mailCompose({t,m:last,msgs},'reply'),'primary sm');mk('↩↩ Reply all',()=>mailCompose({t,m:last,msgs},'replyall'));mk('↪ Forward',()=>mailCompose({t,m:last,msgs},'forward'));
+ mk('✦ Ask Claude about this',()=>{CH.replyTo={id:last.id,to:last.direction==='in'?last.from_email:last.to_email,subject:/^re:/i.test(t.subject)?t.subject:'Re: '+t.subject,cc:''};const j=t.job_id?{id:t.job_id,client_email:''}:null;openChat(j,null,null,'mail-'+key,'Email: '+t.subject,'Assess this thread: what do they want, what should we do, and should it be a job?',t.job_id?null:key);});
+ read.append(act);
+}
+function mailCompose(ctx,mode){
+ if(mode==='new'){CH.replyTo=null;CH.blank={to:'',subject:'',body:''};openChat(null,null,null,'compose-'+Date.now().toString(36),'New email','',null);return;}
+ const {t,m,msgs}=ctx;const sender=m.direction==='in'?m.from_email:m.to_email;const addrs=s=>String(s||'').split(/[,;]/).map(x=>x.replace(/.*<([^>]+)>.*/,'$1').trim().toLowerCase()).filter(x=>x&&!/@atlantawholesaleled\.com$/.test(x)&&x!=='futureledsigns1810@gmail.com');
+ const reSub=/^re:/i.test(t.subject)?t.subject:'Re: '+t.subject;const j=t.job_id?{id:t.job_id,client_email:''}:null;const key=t.job_id?null:t.key;
+ if(mode==='forward'){CH.replyTo={id:null,to:'',subject:/^fwd?:/i.test(t.subject)?t.subject:'Fwd: '+t.subject,cc:''};const quoted=msgs.map(x=>'---------- '+(x.direction==='out'?'Atlanta Wholesale LED':x.from_email)+' · '+new Date(x.created_at).toLocaleString()+' ----------\n'+(x.text_body||'')).join('\n\n');CH.blank={to:'',subject:CH.replyTo.subject,body:'\n\n'+quoted};openChat(j,null,null,'fwd-'+m.id,'Forward: '+t.subject,'',key);return;}
+ const cc=mode==='replyall'?[...new Set([...addrs(m.to_email),...addrs(m.cc_email)].filter(x=>x!==addrs(sender)[0]))].join(', '):'';
+ CH.replyTo={id:m.id,to:addrs(sender)[0]||sender,subject:reSub,cc};
+ openChat(j,null,null,'reply-'+m.id,(mode==='replyall'?'Reply all: ':'Reply: ')+t.subject,'Draft a reply from Patrick to the latest message in this thread. Use what the thread and the job (if any) already say; ask me only for what you cannot know. Put it in the proposal email with to = the sender and subject starting Re:.',key);
+}
+
 /* ---------------- NEW ---------------- */
 function renderNew(){
  $view.replaceChildren();const c=el('div',null,'card');c.style.maxWidth='720px';c.append(el('h2','New job'),el('p','Three things to start. The rest is asked on the card, one line at a time.','mute'));
@@ -187,10 +262,12 @@ function renderNew(){
 
 /* ---------------- ROUTER ---------------- */
 async function load(){
- const q=new URLSearchParams(location.search);const slug=q.get('job'),isNew=q.get('new');
- for(const a of $nav.querySelectorAll('a[data-view]')){if((a.dataset.view==='today'&&!isNew)||(a.dataset.view==='new'&&isNew))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
+ const q=new URLSearchParams(location.search);const slug=q.get('job'),isNew=q.get('new'),isMail=q.get('mail');MS.on=false;
+ for(const a of $nav.querySelectorAll('a[data-view]')){if((a.dataset.view==='today'&&!isNew&&!isMail)||(a.dataset.view==='new'&&isNew)||(a.dataset.view==='mail'&&isMail))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
  if(!token()){say('Sign in on the homepage (Staff workspace), then open Jobs.');$view.replaceChildren();return;}
  if(isNew){$status.hidden=true;return renderNew();}
+ if(isMail)return renderMailView();
+ mailApi('threads',{folder:'inbox'}).then(r=>{const mn=$('mailn');if(mn)mn.textContent=r.unread?' '+r.unread:'';}).catch(()=>{});
  await loadBoard();
  if(slug)await openPanel(slug);
 }

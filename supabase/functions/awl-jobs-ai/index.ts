@@ -14,6 +14,7 @@ Rules:
 - Emails to customers/landlords/installers (quote, approval, landlord letter, follow-up): friendly, specific, short, signed "Patrick Patel · Atlanta Wholesale LED · (678) 462-8061".
 - Emails to a county/city permit or zoning office (code questions, pre-application, variance): use Kusha's fixed format exactly. "Hello," then ONE paragraph: "We're a sign contractor working on [the existing business/site] at [full address] (PIN [parcel], zoned [zoning]). The owner would like to [exact scope — say what stays the same]. Before we submit a permit application, could you help clarify a few things?" Then about six numbered questions, one per line, each tied to the specific code section it turns on and customized to what must be known before proceeding: (1) which definition/section the sign falls under (e.g. is it an "electronic sign"); (2) the threshold that decides permit vs variance (frontage, size, height, spacing) and whether a variance is the only path; (3) effect on the existing sign's legal-nonconforming status / must it meet current standards; (4) sign-related stipulations from the parcel's rezoning case, cited by case number; (5) current permit fee and whether a separate electrical permit is needed; (6) variance application and timeline if one is needed. Close with "Thanks for your help." then the signature block on separate lines: Patrick Patel / Atlanta LED Wholesale LLC / 1810 Auger Dr Ste A, Tucker GA 30084 / 678-462-8061 / futureledsigns1810@gmail.com. No fluff, no bullets inside questions, cite only sections you verified from the job's code findings.
 - What's-happened lines are one plain sentence, no field names.
+- MAIL MODE (no job yet; you get an email THREAD and the list of existing jobs): say in 1–3 lines what they want and what to do. If it reads like a sign inquiry/quote request, propose "create_job":{name:"Business · City",business,address,client_name,client_phone,client_email,what_they_want,sign_kind} (only values stated in the email — leave unknown fields out) and "link_thread":true; if it belongs to an existing job, propose "link_job":"<job id>". A reply email goes in "email" with to = the sender and subject starting Re:. Vendor spam / newsletters: say so, propose nothing.
 HOW TO ANSWER: reply conversationally in 1–6 short lines. When you have enough to act, END your message with a proposal block exactly like:
 <<<PROPOSAL
 {"summary":"one line of what will be filed","fields":{...job fields to change...},"stages":[{"stage_no":1-7,"score":n,"total":n,"na":bool,"say_this":[...optional...]}],"todo_done":[indices],"todo_add":[{"who":"Kusha|Claude|ChatGPT|Installer|Customer","text":"..."}],"event":"one plain line","email":{"to":"...","subject":"...","body":"..."} (only when the task is an email; omit otherwise)}
@@ -42,11 +43,15 @@ Deno.serve(async (req:Request)=>{
  if(!authed){try{const token=data.token;if(typeof token!=="string"||!/^([\w-]{10,1500})\.([\w-]{43})$/.test(token))return unauth();const [p,s]=token.split(".");const identity=JSON.parse(new TextDecoder().decode(bytes(p)));if(typeof identity.email!=="string"||!Number.isFinite(identity.exp)||identity.exp<=Date.now())return unauth();if(!settings.session_secret||!settings.admin_email||identity.email.toLowerCase()!==settings.admin_email.toLowerCase())return unauth();const k=await crypto.subtle.importKey("raw",enc.encode(settings.session_secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);if(!await crypto.subtle.verify("HMAC",k,bytes(s),enc.encode(p)))return unauth();}catch{return unauth();}}
  const action=String(data.action||"chat");
  try{
-  const id=String(data.id||"");if(!/^[a-f0-9-]{36}$/.test(id))return reply({error:"Bad job id"},400);
-  const [job]=await read("awl_jobs?select=*&id=eq."+id);if(!job)return reply({error:"Job not found"},404);
-  const todo=Array.isArray(job.todo)?job.todo:[];
+  const id=String(data.id||"");const threadKey=String(data.thread_key||"");
+  const composeOnly=!/^[a-f0-9-]{36}$/.test(id)&&!/^[a-f0-9-]{36}$/.test(threadKey)&&/^(compose|fwd)-/.test(String(data.task_key||""));
+  if(!/^[a-f0-9-]{36}$/.test(id)&&!/^[a-f0-9-]{36}$/.test(threadKey)&&!composeOnly)return reply({error:"Bad job id"},400);
+  const [job]=/^[a-f0-9-]{36}$/.test(id)?await read("awl_jobs?select=*&id=eq."+id):[null];if(/^[a-f0-9-]{36}$/.test(id)&&!job)return reply({error:"Job not found"},404);
+  const todo=job&&Array.isArray(job.todo)?job.todo:[];
+  const loadThread=async()=>{if(!/^[a-f0-9-]{36}$/.test(threadKey))return [];const r=await fetch(base+"/functions/v1/awl-mail",{method:"POST",headers:{"Content-Type":"application/json","x-awl-key":settings.jobs_api_key||""},body:JSON.stringify({action:"thread",key:threadKey,mark_read:false})});if(!r.ok)throw Error("thread "+r.status);const j=await r.json();return (j.messages||[]).map((m:any)=>({id:m.id,direction:m.direction,from:m.from_email,to:m.to_email,subject:m.subject,at:m.created_at,text:String(m.text_body||"").slice(0,4000)}));};
 
   const matchMail=async()=>{
+   if(!job)return [];
    const terms=[job.business,job.client_email,job.client_name,job.address?.split(",")[0]].filter((x:any)=>typeof x==="string"&&x.trim().length>3).map((x:string)=>x.trim().toLowerCase());
    const linked=await read("awl_messages?select=id,direction,from_email,to_email,subject,text_body,created_at&job_id=eq."+id+"&order=created_at.desc&limit=30");
    const recent=await read("awl_messages?select=id,direction,from_email,to_email,subject,text_body,created_at,job_id&job_id=is.null&order=created_at.desc&limit=300");
@@ -63,13 +68,31 @@ Deno.serve(async (req:Request)=>{
    if(typeof data.in_reply_to==="string"&&/^[a-f0-9-]{36}$/.test(data.in_reply_to)){const [orig]=await read("awl_messages?select=id,message_id&id=eq."+data.in_reply_to);if(orig?.message_id){const mid=orig.message_id.startsWith("<")?orig.message_id:"<"+orig.message_id+">";headers={"In-Reply-To":mid,"References":mid};replyRef=orig.id;}}
    const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to:[to],reply_to:settings.reply_to||settings.from_email,subject,text,...(headers?{headers}:{})})});
    const out=await r.json().catch(()=>({}));if(!r.ok)return reply({error:out?.message||"Resend error "+r.status},502);
-   await write("awl_messages","POST",{job_id:id,direction:"out",from_email:settings.from_email,to_email:to,subject,text_body:text,resend_id:out.id,status:"sent",status_at:new Date().toISOString(),is_read:true});
-   if(replyRef)await write("awl_messages?id=eq."+replyRef,"PATCH",{job_id:id,is_read:true});
-   await write("awl_job_events","POST",{job_id:id,text:(replyRef?"Replied to ":"Email sent to ")+to+": "+subject});
+   await write("awl_messages","POST",{job_id:job?id:null,direction:"out",from_email:settings.from_email,to_email:to,subject,text_body:text,resend_id:out.id,status:"sent",status_at:new Date().toISOString(),is_read:true,in_reply_to:headers?.["In-Reply-To"]||null,references_header:headers?.["References"]||null});
+   if(replyRef&&job)await write("awl_messages?id=eq."+replyRef,"PATCH",{job_id:id,is_read:true});
+   if(job)await write("awl_job_events","POST",{job_id:id,text:(replyRef?"Replied to ":"Email sent to ")+to+": "+subject});
    return reply({ok:true,id:out.id});
   }
 
+  const seedJob=async(cj:any)=>{
+   const allowed=["name","business","address","client_name","client_phone","client_email","what_they_want","sign_kind"];const f:any={};for(const k of allowed)if(typeof cj[k]==="string"&&cj[k].trim())f[k]=cj[k].trim().slice(0,400);
+   if(!f.name&&f.business)f.name=f.business;if(!f.name)throw Error("create_job needs a name");
+   const slug=f.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,70)+"-"+Date.now().toString(36).slice(-4);
+   const fill=[["Client",f.client_name],["Email",f.client_email],["Phone",f.client_phone],["Business",f.business],["Address",f.address],["Sign Design (Sizing)",f.what_they_want],["Sign Cost (Our Cost)",""],["Customer Price (Their Cost)",""],["Lowest we can offer Customer",""],["Jurisdiction / Zoning",""],["Permit Office",""]].map(([c,v])=>({category:c,complete:v||"",pending:v?"":(c==="Sign Cost (Our Cost)"?"installer price":c==="Jurisdiction / Zoning"||c==="Permit Office"?"from the study":"needed")}));
+   const [nj]=await write("awl_jobs","POST",{...f,slug,owner_now:"Kusha",next_action:"Kusha: confirm scope with the customer; Claude runs the study",fill_out:fill,todo:[{who:"Kusha",text:"confirm scope · photos + measurements",done:false},{who:"Claude",text:"study "+f.name+" — jurisdiction, parcel, zoning, permit path",done:false}]},"return=representation");
+   const ST=[[1,"Intake",10,"Kusha"],[2,"Feasibility",6,"Claude"],[3,"Design",4,"ChatGPT"],[4,"Pricing",3,"Kusha"],[5,"Approval · deposit · landlord",4,"Customer"],[6,"Permit",5,"Claude"],[7,"Build · install",4,"Installer"]];
+   await write("awl_job_stages","POST",ST.map(([n,name,total,owner])=>({job_id:nj.id,stage_no:n,name,total,owner,score:0})));
+   await write("awl_job_events","POST",{job_id:nj.id,text:"Job created from an email thread: "+(f.business||f.name)+(f.address?", "+f.address:"")});
+   return nj;
+  };
   const applyPlan=async(plan:any,label:string)=>{
+   if(!job){
+    let nj:any=null;
+    if(plan.create_job&&typeof plan.create_job==="object")nj=await seedJob(plan.create_job);
+    const linkId=nj?nj.id:(typeof plan.link_job==="string"&&/^[a-f0-9-]{36}$/.test(plan.link_job)?plan.link_job:null);
+    if(linkId&&threadKey){await fetch(base+"/functions/v1/awl-mail",{method:"POST",headers:{"Content-Type":"application/json","x-awl-key":settings.jobs_api_key||""},body:JSON.stringify({action:"link_job",key:threadKey,job_id:linkId})});}
+    return nj?["created:"+nj.slug]:linkId?["linked"]:[];
+   }
    const fields:Record<string,unknown>={};for(const k of jobFields)if(plan.fields&&k in plan.fields)fields[k]=plan.fields[k];
    const newTodo=todo.map((t:any)=>({...t}));
    if(Array.isArray(plan.todo_done))for(const i of plan.todo_done)if(newTodo[i])newTodo[i].done=true;
@@ -80,7 +103,7 @@ Deno.serve(async (req:Request)=>{
    if(typeof plan.event==="string"&&plan.event.trim())await write("awl_job_events","POST",{job_id:id,text:plan.event.trim().slice(0,500)});
    return Object.keys(fields);
   };
-  if(action==="apply"){const plan=data.proposal;if(!plan||typeof plan!=="object")return reply({error:"No proposal"},400);const changed=await applyPlan(plan,(data.provider==="chatgpt"?"ChatGPT":"Claude")+" · approved by Kusha");return reply({ok:true,changed});}
+  if(action==="apply"){const plan=data.proposal;if(!plan||typeof plan!=="object")return reply({error:"No proposal"},400);const changed=await applyPlan(plan,(data.provider==="chatgpt"?"ChatGPT":"Claude")+" · approved by Kusha");return reply({ok:true,changed,created_slug:(changed.find((c:string)=>c.startsWith("created:"))||"").replace("created:","")||null});}
 
   // ---- chat ----
   const provider=data.provider==="chatgpt"?"chatgpt":"claude";
@@ -88,17 +111,23 @@ Deno.serve(async (req:Request)=>{
   const idx=Number(data.task_index);const task=Number.isInteger(idx)?todo[idx]:null;
   if(provider==="claude"&&!settings.anthropic_api_key)return reply({error:"No Anthropic API key saved yet (awl_settings.anthropic_api_key)."},503);
   if(provider==="chatgpt"&&!settings.openai_api_key)return reply({error:"No OpenAI API key saved yet (awl_settings.openai_api_key)."},503);
-  const stages=await read("awl_job_stages?select=stage_no,name,score,total,na,owner,say_this&job_id=eq."+id+"&order=stage_no.asc");
-  const files=await read("awl_job_files?select=kind,sign_no,name&job_id=eq."+id);
-  const events=await read("awl_job_events?select=at,text&job_id=eq."+id+"&order=at.desc,created_at.desc&limit=15");
-  const mail=(await matchMail()).slice(0,8);
-  const context={today:new Date().toISOString().slice(0,10),job:Object.fromEntries(Object.entries(job).filter(([k])=>!["id","slug","created_at","updated_at","notion_page_id"].includes(k))),stages,files,recent_events:events,todo:todo.map((t:any,i:number)=>({index:i,...t})),mail};
-  const chatRows=await read("awl_job_chats?select=id,messages&job_id=eq."+id+"&task_key=eq."+encodeURIComponent(taskKey)+"&provider=eq."+provider);
+  let context:any;
+  if(job){
+   const stages=await read("awl_job_stages?select=stage_no,name,score,total,na,owner,say_this&job_id=eq."+id+"&order=stage_no.asc");
+   const files=await read("awl_job_files?select=kind,sign_no,name&job_id=eq."+id);
+   const events=await read("awl_job_events?select=at,text&job_id=eq."+id+"&order=at.desc,created_at.desc&limit=15");
+   const mail=(await matchMail()).slice(0,8);
+   context={today:new Date().toISOString().slice(0,10),job:Object.fromEntries(Object.entries(job).filter(([k])=>!["id","slug","created_at","updated_at","notion_page_id"].includes(k))),stages,files,recent_events:events,todo:todo.map((t:any,i:number)=>({index:i,...t})),mail};
+  }else{
+   const thread=await loadThread();const jobs=await read("awl_jobs?select=id,name,business,address,client_email,client_name,status&limit=300");
+   context={today:new Date().toISOString().slice(0,10),mode:thread.length?"MAIL MODE — no job attached":"COMPOSE MODE — new email, no thread; draft what Kusha asks for and put it in the proposal email",thread,existing_jobs:jobs};
+  }
+  const chatRows=await read("awl_job_chats?select=id,messages&job_id="+(job?"eq."+id:"is.null")+"&task_key=eq."+encodeURIComponent(taskKey)+"&provider=eq."+provider);
   let history:any[]=chatRows[0]?.messages||[];
   if(data.reset)history=[];
   const userText=typeof data.text==="string"?data.text.trim().slice(0,8000):"";
   if(!userText&&history.length)return reply({messages:history,provider});
-  const opener=`TASK (index ${idx}): ${task?(task.who?task.who+": ":"")+task.text:"(free-form)"}\nJOB CONTEXT: ${JSON.stringify(context)}`;
+  const opener=`TASK (index ${idx}): ${task?(task.who?task.who+": ":"")+task.text:job?"(free-form)":"(mail thread — assess, reply, create or link a job)"}\n${job?"JOB CONTEXT":"MAIL CONTEXT"}: ${JSON.stringify(context)}`;
   const msgs=[...history,{role:"user",content:userText||(task&&/claude|grok/i.test(task.who||"")?"Do this task now. Ask me only what the site can answer; otherwise propose.":"Let's do this line. Tell me what you need from me, or propose if you already have enough.")}];
   let assistant="";
   if(provider==="claude"){
@@ -114,7 +143,8 @@ Deno.serve(async (req:Request)=>{
   let proposal:any=null;const pm=assistant.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);
   if(pm){try{proposal=JSON.parse(pm[1]);}catch{proposal={summary:"(proposal could not be read — ask it to resend)",raw:pm[1].slice(0,500)};}assistant=assistant.replace(pm[0],"").trim();}
   const newHistory=[...msgs,{role:"assistant",content:assistant+(pm?"\n\n"+pm[0]:"")}].slice(-30);
-  await write("awl_job_chats?on_conflict=job_id,task_key,provider","POST",{job_id:id,task_key:taskKey,provider,messages:newHistory,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
+  if(composeOnly){}else if(job)await write("awl_job_chats?on_conflict=job_id,task_key,provider","POST",{job_id:id,task_key:taskKey,provider,messages:newHistory,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
+  else{const ex=await read("awl_job_chats?select=id&job_id=is.null&task_key=eq."+encodeURIComponent(taskKey)+"&provider=eq."+provider);if(ex.length)await write("awl_job_chats?id=eq."+ex[0].id,"PATCH",{messages:newHistory,updated_at:new Date().toISOString()});else await write("awl_job_chats","POST",{job_id:null,task_key:taskKey,provider,messages:newHistory,updated_at:new Date().toISOString()});}
   return reply({messages:newHistory,assistant,proposal,provider});
  }catch(e){return reply({error:"AI unavailable",detail:String(e?.message||e).slice(0,300)},503);}
 });

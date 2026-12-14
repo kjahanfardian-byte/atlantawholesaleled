@@ -1,0 +1,114 @@
+// awl-mail — Gmail-style mailbox for patrick@atlantawholesaleled.com (+ connected Gmail accounts) inside the Jobs page.
+// actions: threads {folder,q} · thread {key} · mark_read {key,read} · archive {key,archived} · link_job {key,job_id|null} · send {to,cc,subject,body,in_reply_to,forward_of}
+const origin = new Set(["https://atlantawholesaleled.com","https://www.atlantawholesaleled.com"]);
+const enc=new TextEncoder();
+const bytes=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const norm=(s:string)=>String(s||"").replace(/^\s*((re|fw|fwd|aw|sv)\s*:\s*)+/i,"").replace(/\s+/g," ").trim().toLowerCase();
+const addr=(s:string)=>{const m=String(s||"").match(/<([^>]+)>/);return (m?m[1]:String(s||"")).trim().toLowerCase();};
+const ours=(e:string)=>/@atlantawholesaleled\.com$/i.test(e)||/^futureledsigns1810@gmail\.com$/i.test(e);
+
+Deno.serve(async (req:Request)=>{
+ const site=req.headers.get("Origin")||"";
+ const h:Record<string,string>={"Cache-Control":"private, no-store","Content-Type":"application/json","Vary":"Origin","X-Content-Type-Options":"nosniff"};
+ if(origin.has(site))Object.assign(h,{"Access-Control-Allow-Origin":site,"Access-Control-Allow-Headers":"content-type, x-awl-key","Access-Control-Allow-Methods":"POST, OPTIONS"});
+ const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:h});
+ if(site&&!origin.has(site))return reply({error:"Origin not allowed"},403);
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers:h});
+ if(req.method!=="POST")return reply({error:"POST required"},405);
+ const unauth=()=>reply({error:"Staff sign-in required"},401);
+ const body=await req.text(); if(body.length>400000)return reply({error:"Too large"},413);
+ let data:any; try{data=JSON.parse(body);}catch{return reply({error:"Bad JSON"},400);}
+ const base=Deno.env.get("SUPABASE_URL"), service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+ if(!base||!service)return reply({error:"Configuration unavailable"},503);
+ const sb=(path:string,init:RequestInit={})=>fetch(base+"/rest/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json",...(init.headers||{})},cache:"no-store"});
+ const read=async(path:string)=>{const r=await sb(path);if(!r.ok)throw Error("read "+path+" "+r.status);return r.json();};
+ const write=async(path:string,method:string,payload:unknown,prefer="return=minimal")=>{const r=await sb(path,{method,body:JSON.stringify(payload),headers:{Prefer:prefer}});if(!r.ok)throw Error("write "+path+" "+r.status+" "+await r.text());return prefer.includes("representation")?r.json():null;};
+ const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key,resend_api_key,from_email,reply_to)")).map((r:{key:string,value:string})=>[r.key,r.value]));
+ let authed=false;const key=req.headers.get("x-awl-key")||data.key;
+ if(typeof key==="string"&&settings.jobs_api_key&&key===settings.jobs_api_key)authed=true;
+ if(!authed){try{const token=data.token;if(typeof token!=="string"||!/^([\w-]{10,1500})\.([\w-]{43})$/.test(token))return unauth();const [p,s]=token.split(".");const identity=JSON.parse(new TextDecoder().decode(bytes(p)));if(typeof identity.email!=="string"||!Number.isFinite(identity.exp)||identity.exp<=Date.now())return unauth();if(!settings.session_secret||!settings.admin_email||identity.email.toLowerCase()!==settings.admin_email.toLowerCase())return unauth();const k=await crypto.subtle.importKey("raw",enc.encode(settings.session_secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);if(!await crypto.subtle.verify("HMAC",k,bytes(s),enc.encode(p)))return unauth();}catch{return unauth();}}
+ const action=String(data.action||"threads");
+ try{
+  const cols="id,direction,from_email,to_email,cc_email,subject,text_body,html_body,message_id,in_reply_to,references_header,status,is_read,created_at,job_id,source,archived,attachments,prospect_id";
+  const loadAll=async()=>{
+   const rows=await read("awl_messages?select="+cols+"&order=created_at.desc&limit=1500");
+   const jobs=await read("awl_jobs?select=id,slug,name,business,address,client_email,client_name&limit=500");
+   return {rows,jobs};
+  };
+  // thread grouping: union-find over message-id references, then fall back to normalized subject + counterpart address
+  const buildThreads=(rows:any[],jobs:any[])=>{
+   const byMid=new Map<string,any>();for(const m of rows)if(m.message_id)byMid.set(String(m.message_id).replace(/[<>]/g,""),m);
+   const parent=new Map<string,string>();const find=(x:string):string=>{while(parent.get(x)!==x){parent.set(x,parent.get(parent.get(x)!)!);x=parent.get(x)!;}return x;};
+   const union=(a:string,b:string)=>{parent.set(find(a),find(b));};
+   for(const m of rows)parent.set(m.id,m.id);
+   for(const m of rows){
+    const refs:string[]=[];if(m.in_reply_to)refs.push(String(m.in_reply_to));if(m.references_header)refs.push(...String(m.references_header).split(/\s+/));
+    for(const r of refs){const t=byMid.get(r.replace(/[<>]/g,""));if(t)union(m.id,t.id);}
+   }
+   // subject+counterpart fallback for mail without headers (our Resend sends)
+   const fb=new Map<string,string>();
+   for(const m of rows){
+    const other=m.direction==="out"?addr(m.to_email):addr(m.from_email);
+    const k=norm(m.subject)+"|"+other;if(!norm(m.subject))continue;
+    if(fb.has(k))union(m.id,fb.get(k)!);else fb.set(k,m.id);
+   }
+   const groups=new Map<string,any[]>();for(const m of rows){const r=find(m.id);if(!groups.has(r))groups.set(r,[]);groups.get(r)!.push(m);}
+   const jobById=new Map(jobs.map((j:any)=>[j.id,j]));
+   const threads=[...groups.values()].map(ms=>{
+    ms.sort((a,b)=>a.created_at<b.created_at?-1:1);const last=ms[ms.length-1];const first=ms[0];
+    const people=[...new Set(ms.flatMap((m:any)=>[addr(m.from_email),addr(m.to_email)]).filter(e=>e&&!ours(e)))];
+    const jobId=ms.map((m:any)=>m.job_id).find(Boolean)||null;
+    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||"").replace(/\s+/g," ").slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),ids:ms.map((m:any)=>m.id)};
+   });
+   threads.sort((a,b)=>a.last_at<b.last_at?1:-1);
+   return threads;
+  };
+  if(action==="threads"){
+   const {rows,jobs}=await loadAll();let threads=buildThreads(rows,jobs);
+   const folder=String(data.folder||"inbox");const q=String(data.q||"").trim().toLowerCase();
+   if(folder==="inbox")threads=threads.filter(t=>t.has_in&&!t.archived);
+   else if(folder==="sent")threads=threads.filter(t=>t.has_out);
+   else if(folder==="jobs")threads=threads.filter(t=>t.job_id);
+   else if(folder==="archived")threads=threads.filter(t=>t.archived);
+   if(q)threads=threads.filter(t=>[t.subject,t.snippet,...t.people,t.job_name||""].some(x=>String(x).toLowerCase().includes(q)));
+   const unreadInbox=buildThreads(rows,jobs).filter(t=>t.has_in&&!t.archived).reduce((n,t)=>n+t.unread,0);
+   return reply({threads:threads.slice(0,300).map(({ids,...t})=>t),unread:unreadInbox,jobs:jobs.map((j:any)=>({id:j.id,name:j.name,slug:j.slug}))});
+  }
+  const threadIds=async(keyId:string)=>{const {rows,jobs}=await loadAll();const t=buildThreads(rows,jobs).find(t=>t.key===keyId);if(!t)throw Error("Thread not found");return {t,rows};};
+  if(action==="thread"){
+   if(!uuid.test(String(data.key||"")))return reply({error:"key"},400);
+   const {t,rows}=await threadIds(data.key);const set=new Set(t.ids);
+   const msgs=rows.filter((m:any)=>set.has(m.id)).sort((a:any,b:any)=>a.created_at<b.created_at?-1:1).map((m:any)=>({id:m.id,direction:m.direction,from_email:m.from_email,to_email:m.to_email,cc_email:m.cc_email,subject:m.subject,text_body:m.text_body,html_body:m.html_body?String(m.html_body).slice(0,200000):null,created_at:m.created_at,is_read:m.is_read,status:m.status,job_id:m.job_id,source:m.source,attachments:m.attachments||[]}));
+   const unread=t.ids.filter((id:string)=>{const m=rows.find((x:any)=>x.id===id);return m&&m.direction==="in"&&!m.is_read;});
+   if(unread.length&&data.mark_read!==false)await write("awl_messages?id=in.("+unread.join(",")+")","PATCH",{is_read:true});
+   return reply({thread:{...t,ids:undefined},messages:msgs});
+  }
+  if(action==="mark_read"||action==="archive"||action==="link_job"){
+   if(!uuid.test(String(data.key||"")))return reply({error:"key"},400);
+   const {t}=await threadIds(data.key);const patch:any={};
+   if(action==="mark_read")patch.is_read=!!data.read;
+   if(action==="archive")patch.archived=!!data.archived;
+   if(action==="link_job"){if(data.job_id!==null&&!uuid.test(String(data.job_id||"")))return reply({error:"job_id"},400);patch.job_id=data.job_id;}
+   await write("awl_messages?id=in.("+t.ids.join(",")+")","PATCH",patch);
+   if(action==="link_job"&&data.job_id)await write("awl_job_events","POST",{job_id:data.job_id,text:"Email thread linked: "+t.subject});
+   return reply({ok:true});
+  }
+  if(action==="send"){
+   const to=String(data.to||"").split(/[,;\s]+/).map(addr).filter(Boolean);const cc=String(data.cc||"").split(/[,;\s]+/).map(addr).filter(Boolean);
+   const subject=String(data.subject||"").trim(),text=String(data.body||"").trim();
+   if(!to.length||to.some(e=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))||!subject||!text)return reply({error:"Needs valid to, a subject and a body"},400);
+   if(!settings.resend_api_key||!settings.from_email)return reply({error:"Sending is not set up (resend_api_key / from_email)"},503);
+   let headers:Record<string,string>|undefined;let orig:any=null;
+   if(uuid.test(String(data.in_reply_to||""))){[orig]=await read("awl_messages?select=id,message_id,references_header,job_id&id=eq."+data.in_reply_to);if(orig?.message_id){const mid=orig.message_id.startsWith("<")?orig.message_id:"<"+orig.message_id+">";headers={"In-Reply-To":mid,"References":((orig.references_header||"")+" "+mid).trim()};}}
+   const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to,...(cc.length?{cc}:{}),reply_to:settings.reply_to||settings.from_email,subject,text,...(headers?{headers}:{})})});
+   const out=await r.json().catch(()=>({}));if(!r.ok)return reply({error:out?.message||"Resend error "+r.status},502);
+   const jobId=uuid.test(String(data.job_id||""))?data.job_id:(orig?.job_id||null);
+   await write("awl_messages","POST",{job_id:jobId,direction:"out",from_email:settings.from_email,to_email:to.join(", "),cc_email:cc.join(", ")||null,subject,text_body:text,resend_id:out.id,status:"sent",status_at:new Date().toISOString(),is_read:true,in_reply_to:headers?.["In-Reply-To"]||null,references_header:headers?.["References"]||null});
+   if(orig&&jobId&&!orig.job_id)await write("awl_messages?id=eq."+orig.id,"PATCH",{job_id:jobId});
+   if(jobId)await write("awl_job_events","POST",{job_id:jobId,text:(orig?"Replied to ":"Email sent to ")+to.join(", ")+": "+subject});
+   return reply({ok:true,id:out.id});
+  }
+  return reply({error:"Unknown action"},400);
+ }catch(e){return reply({error:"Mail unavailable",detail:String(e?.message||e).slice(0,300)},503);}
+});
