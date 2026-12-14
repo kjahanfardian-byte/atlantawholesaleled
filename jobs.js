@@ -127,7 +127,7 @@ async function chatLoad(seed){
  try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
   if(r.messages&&r.messages.length){renderMsgs(r.messages);}
   else{$cmsgs.replaceChildren();await chatSend(seed||'',false);}
- }catch(e){$cmsgs.replaceChildren(addMsg('system',e.message));}
+ }catch(e){$cmsgs.replaceChildren(addMsg('system',e.message));if(/API key/i.test(e.message))$cmsgs.append(keyBox());}
 }
 function renderMsgs(list){
  $cmsgs.replaceChildren();let last=null;
@@ -138,7 +138,7 @@ async function chatSend(text,reset){
  const t=text!=null?text:$cinput.value.trim();if(!reset&&!t&&$cmsgs.children.length)return;
  $cinput.value='';if(t)addMsg('user',t);const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
  try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();if(reset){renderMsgs(r.messages||[]);}else{if(r.assistant)addMsg('assistant',r.assistant);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
- catch(e){w.textContent=e.message;}finally{$('csend').disabled=false;$cinput.focus();}
+ catch(e){w.textContent=e.message;if(/API key/i.test(e.message))$cmsgs.append(keyBox());}finally{$('csend').disabled=false;$cinput.focus();}
 }
 $('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chatSend();}});
 function showProposal(p){
@@ -153,6 +153,14 @@ function showProposal(p){
  const row=el('div',null,'row');row.style.marginTop='8px';const yes=el('button','Yes — file it','primary');yes.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(yes,no,msg);$cprop.append(row);
  yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{id:CH.job.id,proposal:p,provider:CH.provider});addMsg('system','Filed'+(r.changed&&r.changed.length?': '+r.changed.filter(k=>k!=='todo'&&k!=='last_ai_update').join(', '):'')+'.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
  no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
+}
+function keyBox(){
+ const box=el('div',null,'cprop');box.style.margin='8px 0';
+ const which=CH.provider==='chatgpt'?{k:'openai_api_key',label:'OpenAI API key (sk-…)',where:'platform.openai.com → API keys'}:{k:'anthropic_api_key',label:'Anthropic API key (sk-ant-…)',where:'console.anthropic.com → API Keys'};
+ box.append(el('h4','Paste your '+which.label),el('div','Create it at '+which.where+', copy it, paste it here once. It is stored server-side and never shown again.','hint'));
+ const row=el('div',null,'row');const inp=el('input');inp.type='password';inp.placeholder=which.label;inp.autocomplete='off';inp.style.flex='1';const save=el('button','Save key','primary');save.type='button';const msg=el('span',null,'hint');row.append(inp,save,msg);box.append(row);
+ save.addEventListener('click',async()=>{const v=inp.value.trim();if(!v)return;save.disabled=true;msg.textContent='Saving…';try{await api('set_ai_key',{key_name:which.k,value:v});msg.textContent='Saved.';inp.value='';setTimeout(()=>chatLoad(),400);}catch(e){msg.textContent=e.message;save.disabled=false;}});
+ return box;
 }
 function taskDialog(j,items,i){const it=items[i];openChat(j,items,i,'todo-'+i,(it.who?it.who+': ':'')+it.text,'');}
 function renderMail(j,mail){

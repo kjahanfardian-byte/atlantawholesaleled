@@ -69,6 +69,19 @@ Deno.serve(async (req:Request)=>{
   };
   const pick=(src:any,allowed:readonly string[])=>{const o:Record<string,unknown>={};for(const k of allowed)if(k in src)o[k]=src[k];return o;};
 
+  if(action==="ai_keys"){
+   const rows=await read("awl_settings?select=key,value&key=in.(anthropic_api_key,openai_api_key,ai_model,openai_model)");
+   const have=Object.fromEntries(rows.map((r:any)=>[r.key,typeof r.value==="string"&&r.value.length>8?("…"+r.value.slice(-4)):""]));
+   return reply({keys:{anthropic_api_key:have.anthropic_api_key||"",openai_api_key:have.openai_api_key||""},models:{ai_model:rows.find((r:any)=>r.key==="ai_model")?.value||"",openai_model:rows.find((r:any)=>r.key==="openai_model")?.value||""}});
+  }
+  if(action==="set_ai_key"){
+   const k=String(data.key_name||"");if(!["anthropic_api_key","openai_api_key","ai_model","openai_model"].includes(k))return reply({error:"Unknown setting"},400);
+   const v=typeof data.value==="string"?data.value.trim():"";if(!v||v.length>400||/\s/.test(v))return reply({error:"Paste the key with no spaces"},400);
+   if(k==="anthropic_api_key"&&!v.startsWith("sk-ant-"))return reply({error:"That doesn't look like an Anthropic key (starts with sk-ant-)"},400);
+   if(k==="openai_api_key"&&!v.startsWith("sk-"))return reply({error:"That doesn't look like an OpenAI key (starts with sk-)"},400);
+   await write("awl_settings?on_conflict=key","POST",{key:k,value:v},"resolution=merge-duplicates,return=minimal");
+   return reply({ok:true,key_name:k,tail:"…"+v.slice(-4)});
+  }
   if(action==="list"){
    const jobs=await read("awl_jobs?select=id,slug,name,business,jurisdiction,address,client_name,status,stage_no,stage_name,owner_now,next_action,permit_status,files_pending,total_cost,installer_price,deposit_amount,deposit_paid,balance_paid_on,install_date,updated_at&order=updated_at.desc&limit=500");
    const stages=await read("awl_job_stages?select=job_id,stage_no,name,score,total,na&order=stage_no.asc&limit=5000");
