@@ -116,7 +116,7 @@ $('cclose').addEventListener('click',closeChat);
 $('pclaude').addEventListener('click',()=>setProvider('claude'));$('pgpt').addEventListener('click',()=>setProvider('chatgpt'));
 $('creset').addEventListener('click',()=>{if(!CH.job)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
 function setProvider(p){CH.provider=p;localStorage.setItem('awl_ai_provider',p);$('pclaude').setAttribute('aria-pressed',String(p==='claude'));$('pgpt').setAttribute('aria-pressed',String(p==='chatgpt'));if(CH.job)chatLoad();}
-function addMsg(role,text){const d=el('div',text,'msg '+(role==='user'?'me':role==='assistant'?'ai':'sys'));$cmsgs.append(d);$cmsgs.scrollTop=$cmsgs.scrollHeight;return d;}
+function addMsg(role,text,who){const d=el('div',null,'msg '+(role==='user'?'me':role==='assistant'?'ai':'sys'));if(role==='assistant')d.append(el('span',who||(CH.provider==='chatgpt'?'ChatGPT':'Claude'),'who'));d.append(document.createTextNode(text));$cmsgs.append(d);$cmsgs.scrollTop=$cmsgs.scrollHeight;return d;}
 function openChat(j,items,index,key,title,seed){
  CH={...CH,job:j,items,index,key,proposal:null};$ctitle.textContent=title;setProvider(CH.provider);
  $chat.classList.add('on');$panel.classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
@@ -125,19 +125,19 @@ function openChat(j,items,index,key,title,seed){
 async function chatLoad(seed){
  $cmsgs.replaceChildren(addMsg('system','Loading…'));$cprop.hidden=true;
  try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
-  if(r.messages&&r.messages.length){renderMsgs(r.messages);}
+  if(r.messages&&r.messages.length){renderMsgs(r.messages,r.provider==='chatgpt'?'ChatGPT':'Claude');}
   else{$cmsgs.replaceChildren();await chatSend(seed||'',false);}
  }catch(e){$cmsgs.replaceChildren(addMsg('system',e.message));if(/API key/i.test(e.message))$cmsgs.append(keyBox());}
 }
-function renderMsgs(list){
+function renderMsgs(list,who){
  $cmsgs.replaceChildren();let last=null;
- for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text)addMsg(m.role,text);}
+ for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line)/.test(m.content))continue;let text=m.content;const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text)addMsg(m.role,text,who);}
  if(last)showProposal(last);else $cprop.hidden=true;
 }
 async function chatSend(text,reset){
  const t=text!=null?text:$cinput.value.trim();if(!reset&&!t&&$cmsgs.children.length)return;
  $cinput.value='';if(t)addMsg('user',t);const w=addMsg('system',CH.provider==='chatgpt'?'ChatGPT is thinking…':'Claude is working… (research can take a minute)');$('csend').disabled=true;
- try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();if(reset){renderMsgs(r.messages||[]);}else{if(r.assistant)addMsg('assistant',r.assistant);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
+ try{const r=await ai({id:CH.job.id,task_index:CH.index,task_key:CH.key,provider:CH.provider,text:t,reset:!!reset});w.remove();const who=r.provider==='chatgpt'?'ChatGPT':'Claude';if(reset){renderMsgs(r.messages||[],who);}else{if(r.assistant)addMsg('assistant',r.assistant,who);if(r.proposal)showProposal(r.proposal);else $cprop.hidden=true;}}
  catch(e){w.textContent=e.message;if(/API key/i.test(e.message))$cmsgs.append(keyBox());}finally{$('csend').disabled=false;$cinput.focus();}
 }
 $('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chatSend();}});
@@ -151,7 +151,7 @@ function showProposal(p){
   return;}
  const d=el('details');d.append(el('summary','Show the exact changes'));const pre=el('pre');const show={...p};delete show.summary;pre.textContent=JSON.stringify(show,null,1);d.append(pre);$cprop.append(d);
  const row=el('div',null,'row');row.style.marginTop='8px';const yes=el('button','Yes — file it','primary');yes.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(yes,no,msg);$cprop.append(row);
- yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{id:CH.job.id,proposal:p,provider:CH.provider});addMsg('system','Filed'+(r.changed&&r.changed.length?': '+r.changed.filter(k=>k!=='todo'&&k!=='last_ai_update').join(', '):'')+'.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
+ yes.addEventListener('click',async()=>{yes.disabled=true;msg.textContent='Filing…';try{const r=await call(AI,'apply',{id:CH.job.id,proposal:p,provider:CH.provider});const ch=(r.changed||[]).filter(k=>k!=='todo'&&k!=='last_ai_update');addMsg('system',ch.length?'Filed: '+ch.join(', ')+'.':'Filed — To-Do updated.');$cprop.hidden=true;await refresh();}catch(e){msg.textContent=e.message;yes.disabled=false;}});
  no.addEventListener('click',()=>{$cinput.focus();$cinput.placeholder='Tell it what to change…';});
 }
 function keyBox(){

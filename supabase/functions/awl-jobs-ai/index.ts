@@ -94,7 +94,7 @@ Deno.serve(async (req:Request)=>{
   let history:any[]=chatRows[0]?.messages||[];
   if(data.reset)history=[];
   const userText=typeof data.text==="string"?data.text.trim().slice(0,8000):"";
-  if(!userText&&history.length)return reply({messages:history});
+  if(!userText&&history.length)return reply({messages:history,provider});
   const opener=`TASK (index ${idx}): ${task?(task.who?task.who+": ":"")+task.text:"(free-form)"}\nJOB CONTEXT: ${JSON.stringify(context)}`;
   const msgs=[...history,{role:"user",content:userText||(task&&/claude|grok/i.test(task.who||"")?"Do this task now. Ask me only what the site can answer; otherwise propose.":"Let's do this line. Tell me what you need from me, or propose if you already have enough.")}];
   let assistant="";
@@ -112,6 +112,6 @@ Deno.serve(async (req:Request)=>{
   if(pm){try{proposal=JSON.parse(pm[1]);}catch{proposal={summary:"(proposal could not be read — ask it to resend)",raw:pm[1].slice(0,500)};}assistant=assistant.replace(pm[0],"").trim();}
   const newHistory=[...msgs,{role:"assistant",content:assistant+(pm?"\n\n"+pm[0]:"")}].slice(-30);
   await write("awl_job_chats?on_conflict=job_id,task_key,provider","POST",{job_id:id,task_key:taskKey,provider,messages:newHistory,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
-  return reply({messages:newHistory,assistant,proposal});
+  return reply({messages:newHistory,assistant,proposal,provider});
  }catch(e){return reply({error:"AI unavailable",detail:String(e?.message||e).slice(0,300)},503);}
 });
