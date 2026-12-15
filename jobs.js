@@ -101,6 +101,34 @@ const MUST=[
  {k:'install',stage:7,who:'Installer',t:'Install date set → installed',detect:(j)=>!!j.installed,act:{type:'chat',who:'claude',seed:'Intake: install — install date, and whether it is done. File install_date / installed and the event.'}},
  {k:'after',stage:7,who:'Kusha',t:'After photos',detect:(j)=>hasFile(j,'after'),act:{type:'upload',kind:'after'}},
 ];
+
+const money=n=>n==null||n===''?'':'$'+Number(n).toLocaleString('en-US');
+const fnames=(j,k,n=3)=>{const f=(j.files||[]).filter(x=>x.kind===k);return f.length?(f.slice(0,n).map(x=>x.name).join(', ')+(f.length>n?' +'+(f.length-n):'')):'';};
+const evWhen=(j,re)=>{const e=(j.events||[]).find(x=>re.test(x.text||''));return e?fmtDate(e.at)+' · '+e.text.slice(0,90):'';};
+const joinv=(...a)=>a.filter(x=>x&&String(x).trim()).join(' · ');
+const MUST_VAL={
+ before:j=>fnames(j,'before'),
+ measure:j=>{const f=(j.files||[]).filter(x=>x.kind==='measure');const dims=f.flatMap(x=>((x.meta&&x.meta.lines)||[]).filter(l=>l.value).map(l=>(l.label||'')+' '+l.value+'″'));return dims.length?dims.slice(0,4).join(' · '):fnames(j,'measure');},
+ client:j=>joinv(j.client_name,j.client_phone,j.client_email,j.business,j.address),
+ findings:j=>joinv(j.jurisdiction,j.parcel?'PIN '+j.parcel:'',j.zoning,j.feasibility_verdict?'Verdict: '+j.feasibility_verdict:''),
+ county_email:(j,m)=>joinv(j.permit_office,evWhen(j,/(email sent to|replied to) [^:]*(permit|zoning|planning|\.gov)/i)),
+ pamphlet:j=>fnames(j,'pamphlet'),
+ installer_price:j=>money(j.installer_price),
+ quote_sent:j=>joinv(money(j.total_cost)?'Customer price '+money(j.total_cost):'',evWhen(j,/email sent to [^:]*: .*(quote|proposal|pamphlet|design|estimate)/i)),
+ approved:j=>j.approval_email_date?'Approved '+fmtDate(j.approval_email_date):'',
+ deposit:j=>joinv(money(j.deposit_amount),j.deposit_paid?'paid'+(j.deposit_paid_on?' '+fmtDate(j.deposit_paid_on):''):'',j.payment_method),
+ landlord:j=>joinv(fnames(j,'landlord'),j.landlord_ok?'landlord OK':''),
+ license:j=>fnames(j,'license'),
+ permit_app:j=>joinv(fnames(j,'permit_package'),j.permit_portal_url?'portal':''),
+ siteplan:j=>fnames(j,'siteplan'),
+ submitted:j=>joinv(j.permit_submitted_on?'Submitted '+fmtDate(j.permit_submitted_on):'',j.permit_no?'#'+j.permit_no:'',j.permit_status&&j.permit_status!=='Not Started'?j.permit_status:''),
+ followup:j=>evWhen(j,/follow(ed)?[- ]?up/i),
+ sealed:j=>joinv(j.permit_approved_on?'Approved '+fmtDate(j.permit_approved_on):'',fnames(j,'sealed')),
+ spec:j=>joinv(fnames(j,'spec'),fnames(j,'vector')),
+ balance:j=>joinv(j.total_cost&&j.deposit_amount?'Balance '+money(Number(j.total_cost)-Number(j.deposit_amount)):'',j.balance_paid_on?'paid '+fmtDate(j.balance_paid_on):''),
+ install:j=>joinv(j.install_date?fmtDate(j.install_date):'',j.installed?'installed':''),
+ after:j=>fnames(j,'after'),
+};
 const MUST_STAGE={1:'Intake',2:'Feasibility',3:'Design',4:'Pricing',5:'Approval · deposit · landlord',6:'Permit',7:'Build · install'};
 const hasFile=(j,k)=>(j.files||[]).some(f=>f.kind===k);
 const ev=(j,re)=>(j.events||[]).some(e=>re.test(e.text||''));
@@ -109,12 +137,13 @@ function mustState(j,item,mail){const o=(j.must||{})[item.k]||{};if(o.na===true)
 function renderMust(j,mail){
  const c=el('div',null,'card must');const states=MUST.map(it=>[it,mustState(j,it,mail)]);const live=states.filter(([,s])=>s!=='na');const done=live.filter(([,s])=>s==='done'||s==='auto').length;
  const h=el('div',null,'head');h.append(el('h2','Must-haves'));h.append(el('span',done+' / '+live.length,'pill'));c.append(h);
+ const kp=el('div',null,'kpis');for(const [lab,v] of [['Installer',money(j.installer_price)],['Customer',money(j.total_cost)],['Deposit',money(j.deposit_amount)+(j.deposit_paid?' ✓':'')],['Balance',j.total_cost&&j.deposit_amount?money(Number(j.total_cost)-Number(j.deposit_amount))+(j.balance_paid_on?' ✓':''):''],['Permit',j.permit_status||''],['Install',j.install_date?fmtDate(j.install_date):'']]){const k=el('div',null,'kpi');k.append(el('small',lab),el('b',v||'—'));kp.append(k);}c.append(kp);
  c.append(el('p','What every finished job on Pat’s board had. ✓ found = seen on this card automatically; click the box to override; “n/a” drops it. Each line opens the tool or chat that produces it.','hint'));
  let stage=0;const ul=el('ul',null,'must');
  for(const [it,st] of states){if(it.stage!==stage){stage=it.stage;ul.append(el('li',stage+' · '+MUST_STAGE[stage],'grp'));}
   const li=el('li',null,st);const box=el('input');box.type='checkbox';box.checked=st==='done'||st==='auto';box.disabled=st==='na';box.title=st==='auto'?'Found on the card (click to untick)':st==='done'?'Ticked by you':'Click when done';
   box.addEventListener('click',async e=>{e.stopPropagation();const m={...(j.must||{})};m[it.k]={...(m[it.k]||{}),done:box.checked};if(box.checked)delete m[it.k].na;j.must=m;try{await api('save',{id:j.id,must:m,...(box.checked&&st!=='auto'?{event:'Done: '+it.t}:{})});}catch(err){alert(err.message);}refresh();});
-  const t=el('span',null,'t');t.append(document.createTextNode(it.t));li.append(box,t);
+  const t=el('span',null,'t');t.append(document.createTextNode(it.t));li.append(box,t);let vv='';try{vv=(MUST_VAL[it.k]||(()=>''))(j,mail)||'';}catch{}const v=el('span',vv||'—','v');if(vv)v.title=vv;li.append(v);
   const who=whoOf(it.who);li.append(el('span',who==='kusha'?'you':it.who,ownerCls(who||it.who)));
   if(st==='auto')li.append(el('span','✓ found','chip'));
   const acts=el('span',null,'acts');
