@@ -33,7 +33,7 @@ function ruleKind(name:string,type:string):string|null{
  if(img&&/render|mockup|mock-up|concept|design|proposal/.test(n))return "render";
  if(img&&/after|installed|final/.test(n))return "after";
  if(img&&/measure|tape|dimension|_\d+x\d+|\d+in\b/.test(n))return "measure";
- if(img&&/facade|storefront|before|exist|current|img_|whatsapp|photo|screenshot/.test(n))return "before";
+ if(img&&/\bbefore\b|exist|current/.test(n))return "before";
  return null;
 }
 
@@ -77,19 +77,19 @@ Deno.serve(async (req:Request)=>{
 
   // ---------- storage ----------
   const putFile=async(path:string,bin:Uint8Array,type:string)=>{const r=await store("object/"+bucket+"/"+path,{method:"POST",headers:{"Content-Type":type,"x-upsert":"true"},body:bin});if(!r.ok)throw Error("store "+r.status);};
-  const classify=async(name:string,type:string,bin:Uint8Array):Promise<string>=>{
+  const classify=async(name:string,type:string,bin:Uint8Array,scope:string):Promise<string>=>{
    const rk=ruleKind(name,type);if(rk)return rk;
    if(!settings.anthropic_api_key||bin.length>9_000_000||!(type==="application/pdf"||type.startsWith("image/")))return "other";
    let b64="";for(let i=0;i<bin.length;i+=0x8000)b64+=String.fromCharCode(...bin.subarray(i,i+0x8000));b64=btoa(b64);
    const block=type==="application/pdf"?{type:"document",source:{type:"base64",media_type:"application/pdf",data:b64}}:{type:"image",source:{type:"base64",media_type:type,data:b64}};
-   const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:20,messages:[{role:"user",content:[block,{type:"text",text:"This file belongs to a sign-shop job. Answer with ONE word from this list and nothing else: before (photo of the existing storefront/sign), measure (photo with tape or dimensions), render (design mockup image), pamphlet (design proposal / quote PDF for the customer), permit_package (filled permit application or submittal), sealed (approved/stamped permit), license (business license / occupational tax certificate), landlord (owner authorization letter), spec (fabrication spec sheet), vector (artwork files), siteplan (plat / site plan / survey), after (photo of the installed sign), other."}]}]})});
+   const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:20,messages:[{role:"user",content:[block,{type:"text",text:"This file was attached to a sign-shop job whose scope is: "+scope.slice(0,400)+". If the file is clearly about a DIFFERENT sign than that scope (e.g. wall signs when the job is a pylon face swap), answer other. Otherwise answer with ONE word from this list and nothing else: before (photo of the existing storefront/sign), measure (photo with tape or dimensions), render (design mockup image), pamphlet (design proposal / quote PDF for the customer), permit_package (filled permit application or submittal), sealed (approved/stamped permit), license (business license / occupational tax certificate), landlord (owner authorization letter), spec (fabrication spec sheet), vector (artwork files), siteplan (plat / site plan / survey), after (photo of the installed sign), other."}]}]})});
    if(!r.ok)return "other";const out=await r.json();const w=((out.content||[]).find((c:any)=>c.type==="text")?.text||"").trim().toLowerCase().replace(/[^a-z_]/g,"");return KINDS.includes(w)?w:"other";
   };
-  const addFile=async(jobId:string,have:Set<string>,name:string,url:string,fixedKind?:string)=>{
+  const addFile=async(jobId:string,have:Set<string>,name:string,url:string,scope:string,fixedKind?:string)=>{
    name=name.replace(/[^\w.() -]+/g,"_").slice(0,200);if(!url||have.has(name.toLowerCase()))return null;
    const ext=name.split(".").pop()?.toLowerCase()||"";const type=types[ext];if(!type)return null;
    const r=await fetch(url);if(!r.ok)return null;const bin=new Uint8Array(await r.arrayBuffer());if(bin.length>40_000_000)return null;
-   const kind=fixedKind||await classify(name,type,bin);
+   const kind=fixedKind||await classify(name,type,bin,scope);
    const path=jobId+"/"+kind+"/"+crypto.randomUUID()+"-"+name;await putFile(path,bin,type);
    await write("awl_job_files?on_conflict=path","POST",{job_id:jobId,kind,sign_no:null,name,path,type,size:bin.length,meta:{from:"notion"}},"resolution=merge-duplicates,return=minimal");
    have.add(name.toLowerCase());return kind;
@@ -105,14 +105,14 @@ Deno.serve(async (req:Request)=>{
    const fields:Record<string,unknown>={};const props=page.properties||{};
    const blank=(v:any)=>v===null||v===undefined||v===""||v===false;
    for(const [pn,jf] of PROP_MAP){const v=propVal(props[pn]);if(blank(v))continue;if(!blank(job[jf]))continue;if(jf==="feasibility_verdict"&&!["Fits","Fits with changes","Does not fit"].includes(v))continue;if(jf==="permit_status"&&(v==="Not Started"||!["Not Required","Not Started","Not Submitted","Ready to Submit","Pending Approval","Approved","Denied","Revisions Needed"].includes(v)))continue;fields[jf]=v;}
-   const added:string[]=[];
-   for(const [pn,kind] of FILE_PROPS){const v=propVal(props[pn]);if(Array.isArray(v))for(const f of v){const k=await addFile(link.job_id,have,f.name||"file",f.url,kind);if(k)added.push(KIND_LABEL[k]+": "+f.name);}}
+   const added:string[]=[];const scope=[job.sign_kind,job.what_they_want].filter(Boolean).join(" — ")||job.name;
+   for(const [pn,kind] of FILE_PROPS){const v=propVal(props[pn]);if(Array.isArray(v))for(const f of v){const k=await addFile(link.job_id,have,f.name||"file",f.url,scope,kind);if(k)added.push(KIND_LABEL[k]+": "+f.name);}}
    // body blocks
    const blocks=await walk(dashed(link.page_id));const newEvents:{at?:string,text:string}[]=[];let heading="";const findingsLines:string[]=[];
    for(const b of blocks){
     if(seenSet.has(b.id))continue;
     const t=b.type;
-    if(t==="file"||t==="pdf"||t==="image"){const src=b[t];const url=src?.file?.url||src?.external?.url;let name=src?.name||rich(src?.caption)||"";if(!name&&url){try{name=decodeURIComponent(new URL(url).pathname.split("/").pop()||"");}catch{}}if(!name)name=t+"-"+b.id.slice(0,8)+(t==="image"?".jpg":".pdf");const k=await addFile(link.job_id,have,name,url);if(k)added.push(KIND_LABEL[k]+": "+name);seen.push(b.id);continue;}
+    if(t==="file"||t==="pdf"||t==="image"){const src=b[t];const url=src?.file?.url||src?.external?.url;let name=src?.name||rich(src?.caption)||"";if(!name&&url){try{name=decodeURIComponent(new URL(url).pathname.split("/").pop()||"");}catch{}}if(!name)name=t+"-"+b.id.slice(0,8)+(t==="image"?".jpg":".pdf");const k=await addFile(link.job_id,have,name,url,scope);if(k)added.push(KIND_LABEL[k]+": "+name);seen.push(b.id);continue;}
     if(/^heading_/.test(t)){heading=rich(b[t]?.rich_text).toLowerCase();seen.push(b.id);continue;}
     const text=["paragraph","bulleted_list_item","numbered_list_item","to_do","quote","callout","toggle"].includes(t)?rich(b[t]?.rich_text):"";
     if(!text.trim()){seen.push(b.id);continue;}
