@@ -4,6 +4,7 @@ const AI='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-jobs-ai';
 const MAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-mail';
 const GMAIL='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-gmail';
 const DESIGN='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-design';
+const NOTION='https://byqzgilixiyvcxcszjrv.supabase.co/functions/v1/awl-notion-sync';
 const $=id=>document.getElementById(id);
 const $status=$('status'), $view=$('view'), $nav=$('nav'), $panel=$('panel'), $pbody=$('pbody'), $scrim=$('scrim');
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;};
@@ -50,7 +51,7 @@ function renderCard(j){
  const w=el('div');
  const head=el('div',null,'card');const h=el('div',null,'head');h.append(el('h1',j.name));const pills=el('div',null,'pills');pills.append(el('span',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'pill'),el('span',j.owner_now,ownerCls(j.owner_now)),el('span',j.status,'pill'),el('span','Permit: '+j.permit_status,'pill'));h.append(pills);head.append(h);
  const nl=el('p',null,'nextline');nl.append(el('b','Next: '),document.createTextNode(j.next_action||'—'));head.append(nl);w.append(head);
- const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
+ const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderNotion(j),renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
  return w;
 }
 function renderFillOut(j){
@@ -156,6 +157,21 @@ function renderFiles(j){
  return c;
 }
 async function uploadFile(j,file,kind,sign,opts={}){const s=await api('upload',{id:j.id,kind,name:file.name});const put=await fetch(s.put,{method:'PUT',body:file,headers:{'Content-Type':s.type,'x-upsert':'false'}});if(!put.ok)throw Error('Upload failed ('+put.status+')');await api('upload_done',{id:j.id,path:s.path,kind,name:file.name,size:file.size,sign_no:sign||null,event:opts.event});return s.path;}
+
+/* ---------------- NOTION SYNC (one-way: Pat's board → this job) ---------------- */
+function renderNotion(j){
+ const c=el('div',null,'card');c.append(el('h2','Notion'));const body=el('div');c.append(body);
+ const paint=async()=>{body.replaceChildren(el('p','Checking…','hint'));let st;try{st=await call(NOTION,'status',{job_id:j.id});}catch(e){body.replaceChildren(el('p',e.message,'hint'));return;}body.replaceChildren();
+  body.append(el('p','One-way: whatever Pat adds to the linked cards (files, details, notes) lands here and gets sorted. The site always wins — Notion only fills blanks. Runs every 15 minutes; Sync now forces it.','hint'));
+  if(!st.token){const box=el('div',null,'cprop');box.append(el('h4','Paste the Notion integration secret'),el('div','Notion → Settings → Connections → Develop or manage integrations → New (internal, read-only) → copy the secret, then share the Sign Projects board with it. Stored server-side, never shown again.','hint'));const row=el('div',null,'row');const inp=el('input');inp.type='password';inp.placeholder='ntn_… or secret_…';inp.autocomplete='off';inp.style.flex='1';const sv=el('button','Save','primary sm');sv.type='button';const m=el('span',null,'hint');row.append(inp,sv,m);box.append(row);sv.addEventListener('click',async()=>{sv.disabled=true;try{const r=await call(NOTION,'set_token',{value:inp.value});m.textContent='Saved '+r.tail;inp.value='';setTimeout(paint,600);}catch(e){m.textContent=e.message;}finally{sv.disabled=false;}});body.append(box);}
+  const ul=el('ul',null,'log');for(const l of st.links||[]){const li=el('li');const a=el('a',l.label||l.page_id);a.href=l.url;a.target='_blank';a.rel='noopener noreferrer';li.append(a);let res='';try{const r=JSON.parse(l.last_result||'null');if(r)res=' · '+r.files+' file'+(r.files===1?'':'s')+', '+r.fields+' field'+(r.fields===1?'':'s')+', '+r.events+' note'+(r.events===1?'':'s');}catch{res=l.last_result?' · '+l.last_result:'';}li.append(el('span',(l.last_synced_at?' synced '+fmtDate(l.last_synced_at):' never synced')+res,'hint'));const x=el('span','unlink','rm');x.style.cursor='pointer';x.addEventListener('click',async()=>{if(!window.confirm('Stop syncing this card?'))return;await call(NOTION,'unlink',{job_id:j.id,page:l.page_id});paint();});li.append(' ',x);ul.append(li);}
+  if(!(st.links||[]).length)ul.append(el('li','No Notion card linked.','mute'));body.append(ul);
+  const row=el('div',null,'row');row.style.marginTop='8px';const inp=el('input');inp.placeholder='Paste a Notion card URL to link it…';const lk=el('button','Link','sm');lk.type='button';const sy=el('button','Sync now','primary sm');sy.type='button';const m=el('span',null,'hint');row.append(inp,lk,sy,m);body.append(row);
+  lk.addEventListener('click',async()=>{const v=inp.value.trim();if(!v)return;lk.disabled=true;try{await call(NOTION,'link',{job_id:j.id,page:v});inp.value='';paint();}catch(e){m.textContent=e.message;}finally{lk.disabled=false;}});
+  sy.addEventListener('click',async()=>{sy.disabled=true;m.textContent='Syncing… (files are read and sorted; can take a minute)';try{const r=await call(NOTION,'sync',{job_id:j.id});const tot=(r.results||[]).reduce((a,x)=>({f:a.f+(x.files||0),d:a.d+(x.fields||0),e:a.e+(x.events||0),err:a.err+(x.error?1:0)}),{f:0,d:0,e:0,err:0});m.textContent=tot.err?('Error: '+(r.results.find(x=>x.error)||{}).error):('Done — '+tot.f+' files, '+tot.d+' fields, '+tot.e+' notes');await refresh();}catch(e){m.textContent=e.message;sy.disabled=false;}});
+ };
+ paint();return c;
+}
 function renderLog(j){
  const c=el('div',null,'card');c.append(el('h2',"What's happened"));const ul=el('ul',null,'log');for(const e of j.events||[]){const li=el('li');li.append(el('b',fmtDate(e.at)));li.append(document.createTextNode(e.text));ul.append(li);}if(!(j.events||[]).length)ul.append(el('li','Nothing yet.','mute'));c.append(ul);
  const row=el('div',null,'row');row.style.marginTop='8px';const t=el('input');t.placeholder='Add a line…';const b=el('button','Log','sm');b.type='button';row.append(t,b);c.append(row);const go=async()=>{const v=t.value.trim();if(!v)return;try{await api('event',{id:j.id,text:v});await refresh();}catch(e){alert(e.message);}};b.addEventListener('click',go);t.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
