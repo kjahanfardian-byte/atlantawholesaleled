@@ -151,6 +151,7 @@ Deno.serve(async (req:Request)=>{
     return nj?["created:"+nj.slug]:linkId?["linked"]:[];
    }
    const fields:Record<string,unknown>={};for(const k of jobFields)if(plan.fields&&k in plan.fields)fields[k]=plan.fields[k];
+   for(const k of jobFields)if(!(k in fields)&&k in plan&&!["fill_out","todo","must"].includes(k))fields[k]=plan[k]; // tolerate job fields placed at the top level of the proposal
    // enum columns: coerce free text to the allowed values, or drop the field rather than fail the whole save
    const pickEnum=(v:any,opts:string[],rx:[RegExp,string][])=>{const t=String(v??"").trim();if(!t)return null;const hit=opts.find(o=>o.toLowerCase()===t.toLowerCase());if(hit)return hit;for(const [re,o] of rx)if(re.test(t))return o;return undefined;};
    if("feasibility_verdict" in fields){const v=pickEnum(fields.feasibility_verdict,["Fits","Fits with changes","Does not fit"],[[/does not fit|doesn't fit|variance/i,"Does not fit"],[/with changes|shrink|if /i,"Fits with changes"],[/fit/i,"Fits"]]);if(v===undefined)delete fields.feasibility_verdict;else fields.feasibility_verdict=v;}
