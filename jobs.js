@@ -51,7 +51,7 @@ function renderCard(j){
  const w=el('div');
  const head=el('div',null,'card');const h=el('div',null,'head');h.append(el('h1',j.name));const pills=el('div',null,'pills');pills.append(el('span',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'pill'),el('span',j.owner_now,ownerCls(j.owner_now)),el('span',j.status,'pill'),el('span','Permit: '+j.permit_status,'pill'));h.append(pills);head.append(h);
  const nl=el('p',null,'nextline');nl.append(el('b','Next: '),document.createTextNode(j.next_action||'—'));head.append(nl);w.append(head);
- const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderNotion(j),renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
+ const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderNotion(j),renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
  return w;
 }
 function renderFillOut(j){
@@ -138,7 +138,8 @@ function renderMust(j,mail){
  const c=el('div',null,'card must');const states=MUST.map(it=>[it,mustState(j,it,mail)]);const live=states.filter(([,s])=>s!=='na');const done=live.filter(([,s])=>s==='done'||s==='auto').length;
  const h=el('div',null,'head');h.append(el('h2','Must-haves'));h.append(el('span',done+' / '+live.length,'pill'));c.append(h);
  const kp=el('div',null,'kpis');for(const [lab,v] of [['Installer',money(j.installer_price)],['Customer',money(j.total_cost)],['Deposit',money(j.deposit_amount)+(j.deposit_paid?' ✓':'')],['Balance',j.total_cost&&j.deposit_amount?money(Number(j.total_cost)-Number(j.deposit_amount))+(j.balance_paid_on?' ✓':''):''],['Permit',j.permit_status||''],['Install',j.install_date?fmtDate(j.install_date):'']]){const k=el('div',null,'kpi');k.append(el('small',lab),el('b',v||'—'));kp.append(k);}c.append(kp);
- c.append(el('p','What every finished job on Pat’s board had. ✓ found = seen on this card automatically; click the box to override; “n/a” drops it. Each line opens the tool or chat that produces it.','hint'));
+ const fo=renderFillOut(j);fo.classList.add('fillin');c.append(fo);
+ c.append(el('h3','Checklist'));c.append(el('p','What every finished job on Pat’s board had. ✓ found = seen on this card automatically; click the box to override; “n/a” drops it. Each line opens the tool or chat that produces it.','hint'));
  let stage=0;const ul=el('ul',null,'must');
  for(const [it,st] of states){if(it.stage!==stage){stage=it.stage;ul.append(el('li',stage+' · '+MUST_STAGE[stage],'grp'));}
   const li=el('li',null,st);const box=el('input');box.type='checkbox';box.checked=st==='done'||st==='auto';box.disabled=st==='na';box.title=st==='auto'?'Found on the card (click to untick)':st==='done'?'Ticked by you':'Click when done';

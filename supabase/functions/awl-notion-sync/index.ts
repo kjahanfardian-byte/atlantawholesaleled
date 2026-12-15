@@ -122,10 +122,21 @@ Deno.serve(async (req:Request)=>{
     if(/note|extra|customer/.test(heading)&&text.length>12){const line=("Notion note: "+text.trim()).slice(0,500);if(!evHave.has(line)){newEvents.push({text:line});evHave.add(line);}}
     seen.push(b.id);
    }
+   // inline "Fill Out" tables on the card → fill_out rows (site wins per cell; Pat's text is appended when it adds something new)
+   const strip=(t:string)=>t.replace(/<\/?b>/g,"").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/\\([$~])/g,"$1").replace(/:\s*$/,"").trim();
+   const fillRows:{category:string,complete:string,pending:string}[]=[];
+   for(const b of blocks){if(b.type!=="child_database")continue;const title=String(b.child_database?.title||"");if(!/fill|intake|customer info/i.test(title))continue;
+    let cursor:string|undefined;do{const q=await nf("databases/"+b.id+"/query",{method:"POST",body:JSON.stringify({page_size:100,...(cursor?{start_cursor:cursor}:{})})});for(const r of q.results||[]){const pr=r.properties||{};const titleProp=Object.values(pr).find((x:any)=>x.type==="title") as any;const cat=strip(rich(titleProp?.title||[]));if(!cat)continue;const get=(n:string)=>{const k=Object.keys(pr).find(x=>x.toLowerCase()===n);return k?strip(String(propVal(pr[k])||"")):"";};fillRows.push({category:cat,complete:get("complete"),pending:get("pending")});}cursor=q.has_more?q.next_cursor:undefined;}while(cursor);}
+   if(fillRows.length){const cur:any[]=Array.isArray(job.fill_out)?job.fill_out.map((r:any)=>({...r})):[];let touched=false;
+    for(const r of fillRows){const i=cur.findIndex((x:any)=>String(x.category).toLowerCase().replace(/[^a-z]/g,"")===r.category.toLowerCase().replace(/[^a-z]/g,""));
+     if(i<0){if(r.complete||r.pending){cur.push({category:r.category,complete:r.complete,pending:r.pending});touched=true;}continue;}
+     for(const k of ["complete","pending"] as const){const mine=String(cur[i][k]||"").trim();const theirs=r[k].trim();if(!theirs)continue;if(!mine){cur[i][k]=theirs;touched=true;}else if(!mine.toLowerCase().includes(theirs.toLowerCase())&&!mine.includes("Pat: ")){cur[i][k]=mine+" | Pat: "+theirs;touched=true;}}}
+    if(touched)fields.fill_out=cur;}
    if(findingsLines.length){const cf=job.code_findings&&typeof job.code_findings==="object"?{...job.code_findings}:{};cf.bullets=Array.isArray(cf.bullets)?[...cf.bullets]:[];const stamp=(page.last_edited_time||"").slice(0,10);const label="From Notion ("+(link.label||"card")+(stamp?", "+stamp:"")+")";if(!cf.bullets.some((x:any)=>x.label===label)){cf.bullets.push({label,text:findingsLines.join(" · ").slice(0,3000)});fields.code_findings=cf;}}
    if(Object.keys(fields).length)await write("awl_jobs?id=eq."+link.job_id,"PATCH",fields);
    for(const e of newEvents)await write("awl_job_events","POST",{job_id:link.job_id,text:e.text,at:e.at||undefined});
-   const changed=Object.keys(fields).filter(k=>k!=="code_findings");
+   const changed=Object.keys(fields).filter(k=>k!=="code_findings"&&k!=="fill_out");
+   if("fill_out" in fields)changed.push("fill-out table");
    if(added.length||changed.length||"code_findings" in fields)await write("awl_job_events","POST",{job_id:link.job_id,text:("Synced from Notion ("+(link.label||"card")+"): "+[added.length?added.length+" file"+(added.length>1?"s":"")+" — "+added.join(", "):"",changed.length?"filled "+changed.join(", "):"","code_findings" in fields?"code findings":""].filter(Boolean).join(" · ")).slice(0,500)});
    const result={files:added.length,fields:changed.length,events:newEvents.length,findings:"code_findings" in fields};
    await write("awl_notion_links?id=eq."+link.id,"PATCH",{seen:seen.slice(-2000),last_edited:page.last_edited_time||null,last_synced_at:new Date().toISOString(),last_result:JSON.stringify(result)});
