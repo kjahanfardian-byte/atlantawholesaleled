@@ -205,14 +205,17 @@ Deno.serve(async (req:Request)=>{
   const claudeMsgs=provider==="claude"?await Promise.all(msgs.map(toClaude)):[];const openaiMsgs=provider==="chatgpt"?await Promise.all(msgs.map(toOpenAI)):[];
   let assistant="";
   if(provider==="claude"){
-   const call=(withSearch:boolean,msgsIn:any[])=>fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:8000,system:RULES+"\n\n"+opener,messages:msgsIn,...(withSearch?{tools:[{type:"web_search_20250305",name:"web_search",max_uses:8}]}:{})})});
+   const call=(withSearch:boolean,msgsIn:any[])=>fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":settings.anthropic_api_key,"anthropic-version":"2023-06-01","content-type":"application/json"},body:JSON.stringify({model:settings.ai_model||"claude-sonnet-5-5",max_tokens:12000,system:RULES+"\n\n"+opener,messages:msgsIn,...(withSearch?{tools:[{type:"web_search_20250305",name:"web_search",max_uses:8}]}:{})})});
    let withSearch=true;let r=await call(true,claudeMsgs);if(!r.ok){withSearch=false;r=await call(false,claudeMsgs);}
    if(!r.ok)return reply({error:"Claude request failed",detail:(await r.text()).slice(0,300)},502);
    let out=await r.json();let convo=[...claudeMsgs];let hops=0;
    // server-side web search can pause the turn: hand the partial content back until Claude finishes
    while(out.stop_reason==="pause_turn"&&hops<6){hops++;convo=[...convo,{role:"assistant",content:out.content}];const r2=await call(withSearch,convo);if(!r2.ok)break;out=await r2.json();}
-   assistant=(out.content||[]).filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n");
-   if(!assistant.trim())assistant=out.stop_reason==="max_tokens"?"I ran out of room before finishing — say \"continue\" and I'll pick up where I stopped.":"I searched but didn't get to an answer — say \"go on\" and I'll continue.";
+   const textOf=(o:any)=>(o.content||[]).filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n");
+   assistant=textOf(out);
+   // ran out of output room (search results eat into it): ask it to finish, without search, and stitch the pieces together
+   let cont=0;while(out.stop_reason==="max_tokens"&&cont<2){cont++;convo=[...convo,{role:"assistant",content:out.content},{role:"user",content:"You were cut off. Continue EXACTLY where you stopped — no recap — and finish, including the complete <<<PROPOSAL … PROPOSAL>>> block."}];const r3=await call(false,convo);if(!r3.ok)break;out=await r3.json();assistant+=textOf(out);}
+   if(!assistant.trim())assistant="I searched but didn't get to an answer — say \"go on\" and I'll continue.";
   }else{
    const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+settings.openai_api_key,"content-type":"application/json"},body:JSON.stringify({model:settings.openai_model||"gpt-4o",messages:[{role:"system",content:RULES+"\n\n"+opener},...openaiMsgs]})});
    if(!r.ok)return reply({error:"ChatGPT request failed",detail:(await r.text()).slice(0,300)},502);
