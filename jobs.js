@@ -10,7 +10,7 @@ const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.te
 const token=()=>{try{return JSON.parse(localStorage.getItem('awl_session')||'null')?.token||null;}catch{return null;}};
 const STATUS=[['Not Started','#8a8a92'],['In Progress','#4d8dff'],['Awaiting Permit','#ffcf5c'],['Installation Scheduled','#ff9f5c'],['Completed','#3ddc84']];
 const STAGE_LABEL={1:'1 · Intake',2:'2 · Feasibility',3:'3 · Design',4:'4–5 · Pricing',5:'6–8 · Approval · deposit · landlord',6:'9–10 · Permit',7:'11–14 · Build · install'};
-const KINDS=[['before','Before photo'],['measure','Measurement photo'],['render','Render'],['zone','Zone markup'],['pamphlet','Pamphlet PDF'],['permit_package','Permit package'],['landlord','Landlord / owner letter'],['sealed','Sealed permit'],['spec','Spec sheet'],['vector','Vector package'],['other','Other']];
+const KINDS=[['before','Before photo'],['measure','Measurement photo'],['render','Render'],['zone','Zone markup'],['pamphlet','Pamphlet PDF'],['permit_package','Permit package'],['landlord','Landlord / owner letter'],['sealed','Sealed permit'],['spec','Spec sheet'],['vector','Vector package'],['license','Business license / occ. tax cert'],['siteplan','Plat map / site plan'],['after','After photo'],['other','Other']];
 const kindName=k=>KINDS.find(x=>x[0]===k)?.[1]||k;
 const fmtDate=s=>{if(!s)return '—';return /^\d{4}-\d{2}-\d{2}/.test(s)?new Date(s.slice(0,10)+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):s;};
 const tier=s=>{if(s.na)return 'n';const p=s.total?s.score/s.total:0;return p>=1?'g':p>=.8?'gt':p>=.5?'y':p>=.3?'o':p>=.2?'p':'r';};
@@ -50,7 +50,7 @@ function renderCard(j){
  const w=el('div');
  const head=el('div',null,'card');const h=el('div',null,'head');h.append(el('h1',j.name));const pills=el('div',null,'pills');pills.append(el('span',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'pill'),el('span',j.owner_now,ownerCls(j.owner_now)),el('span',j.status,'pill'),el('span','Permit: '+j.permit_status,'pill'));h.append(pills);head.append(h);
  const nl=el('p',null,'nextline');nl.append(el('b','Next: '),document.createTextNode(j.next_action||'—'));head.append(nl);w.append(head);
- w.append(renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>mailHost.replaceChildren(renderMail(j,r.mail||[]))).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
+ const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderFillOut(j),renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
  return w;
 }
 function renderFillOut(j){
@@ -75,6 +75,62 @@ function renderTodo(j){
  const go=()=>{const t=text.value.trim();if(!t)return;items.push({who:who.value,text:t,done:false});api('save',{id:j.id,todo:items}).then(refresh).catch(e=>alert(e.message));};add.addEventListener('click',go);text.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
  return c;
 }
+
+/* ---------------- MUST-HAVES (non-negotiables, from Pat's finished cards) ---------------- */
+const PAMPHLET_SEED='Pamphlet for this job, in the 599 Whitehall format: cover (renders, prepared by/for, project total), one page per sign (render, sign type, W × H in + sq ft, quote, cabinet/mounting), Code & notes, Combined area & pricing with the allowance check, Remaining inputs, Evidence. Check what this job already has: (1) before photos, (2) measurement photos with a scale line, (3) design renders with box sizes in inches, (4) a code check against the findings, (5) installer price and customer price. Reply with a numbered list of what is still missing and who supplies it (for anything the Build design tool makes — boxes → check → render → pamphlet — say "open Build design on the before photo"). If nothing is missing, say so and propose the To-Do "ChatGPT: pamphlet draft" with the event line; then tell me to run step 4 · Pamphlet draft in Build design.';
+const MUST=[
+ {k:'before',stage:1,who:'Kusha',t:'Before photos of the storefront / sign',detect:(j)=>hasFile(j,'before'),act:{type:'upload',kind:'before'}},
+ {k:'measure',stage:1,who:'Kusha',t:'Measurements drawn on the before photo (with frame + face only)',detect:(j)=>hasFile(j,'measure'),act:{type:'measure'}},
+ {k:'client',stage:1,who:'Kusha',t:'Customer info — name, phone, email, business, address',detect:(j)=>['client_name','client_phone','client_email','business','address'].every(f=>j[f]&&!/ask|\?/i.test(String(j[f]))),act:{type:'chat',who:'claude',seed:'Intake: list what customer info is still missing on this card (name, phone, email, business name, address, sign type/size) as a numbered list; I will answer and you file it.'}},
+ {k:'findings',stage:2,who:'Claude',t:'Code findings — parcel, zoning, sections, allowance, permit path',detect:(j)=>((j.code_findings||{}).bullets||[]).length>=3,act:{type:'chat',who:'claude',seed:'Run the feasibility study for this job now: jurisdiction, parcel + zoning from the county assessor/GIS, the ordinance sections for this sign type, allowance math, permit path, office + portal + fees. Propose code_findings with real source URLs, the verdict, and the stage score.'}},
+ {k:'county_email',stage:2,who:'Claude',t:'Code-question email to the permit office → reply filed',detect:(j,m)=>ev(j,/(email sent to|replied to) [^:]*(permit|zoning|planning|@[^:]*\.gov)/i)||mailHit(m,/permit|zoning|planning|\.gov/i),act:{type:'chat',who:'claude',seed:'Compose the code-question email to this job’s permit / zoning office in Kusha’s fixed county format, using the job’s address, parcel, zoning and scope. Put it in the proposal email so I can send it as Patrick.'}},
+ {k:'pamphlet',stage:3,who:'ChatGPT',t:'Design pamphlet (renders + pricing page)',detect:(j)=>hasFile(j,'pamphlet'),act:{type:'chat',who:'chatgpt',seed:PAMPHLET_SEED},extra:{label:'✎ Build design',type:'design'}},
+ {k:'installer_price',stage:4,who:'Installer',t:'Installer price received',detect:(j)=>!!j.installer_price,act:{type:'chat',who:'claude',seed:'Intake: installer price. Ask me the numbered questions (installer price, customer price, deposit) and file them.'}},
+ {k:'quote_sent',stage:4,who:'Kusha',t:'Pamphlet / quote emailed to the customer',detect:(j,m)=>ev(j,/email sent to [^:]*: .*(quote|proposal|pamphlet|design|estimate)/i)||mailHit(m,/quote|proposal|pamphlet|estimate/i,'out'),act:{type:'chat',who:'claude',seed:'Draft the quote email to the customer: friendly, short, the pamphlet is attached, total price and 50% deposit, ask them to reply APPROVED. Put it in the proposal email.'}},
+ {k:'approved',stage:5,who:'Customer',t:'Customer replied APPROVED (date on card)',detect:(j,m)=>!!j.approval_email_date||mailHit(m,/approved/i,'in'),act:{type:'chat',who:'claude',seed:'Intake: customer approval — ask me for the approval date (or the email it came in) and file approval_email_date + the event.'}},
+ {k:'deposit',stage:5,who:'Customer',t:'Deposit paid (50%)',detect:(j)=>!!j.deposit_paid,act:{type:'chat',who:'claude',seed:'Intake: deposit — amount, date received, payment method. Numbered questions, then file deposit_paid, deposit_paid_on, payment_method.'}},
+ {k:'landlord',stage:5,who:'Customer',t:'Landlord authorization (signed)',naDefault:(j)=>/owner/i.test(j.client_name||'')||(j.na_items||[]).some(x=>/landlord/i.test(x)),detect:(j)=>hasFile(j,'landlord')||!!j.landlord_ok,act:{type:'chat',who:'claude',seed:'Draft the landlord authorization letter for this sign (owner authorizes the tenant’s sign at this address, to be signed and notarized) and the short email to the customer asking them to get it signed. Put the email in the proposal.'}},
+ {k:'license',stage:5,who:'Customer',t:'Business license / occupational tax certificate from the customer',naWhen:(j)=>j.permit_status==='Not Required',detect:(j)=>hasFile(j,'license'),act:{type:'chat',who:'claude',seed:'Draft a short email to the customer asking for a copy of their current business license / occupational tax certificate — the county requires it with the sign permit application. Put it in the proposal email.'}},
+ {k:'permit_app',stage:6,who:'Claude',t:'Permit application filled + permit package PDF',naWhen:(j)=>j.permit_status==='Not Required',detect:(j)=>hasFile(j,'permit_package'),act:{type:'chat',who:'claude',seed:'Assemble the permit package for this job: list exactly what this jurisdiction’s sign permit application needs (form, fee, drawings, site plan, electrical, owner authorization, business license), what the job already has on file, and what is missing — numbered. Then propose the To-Do lines to close the gaps.'}},
+ {k:'siteplan',stage:6,who:'Kusha',t:'Plat map / site plan (only if the county asks)',naDefault:()=>true,detect:(j)=>hasFile(j,'siteplan'),act:{type:'upload',kind:'siteplan'}},
+ {k:'submitted',stage:6,who:'Kusha',t:'Permit submitted — date + permit # — confirmation forwarded to the customer',naWhen:(j)=>j.permit_status==='Not Required',detect:(j)=>!!j.permit_submitted_on,act:{type:'chat',who:'claude',seed:'Intake: permit submission — date submitted, permit #, portal. File permit_submitted_on, permit_no, permit_status = Pending Approval, and draft the short email forwarding the confirmation to the customer.'}},
+ {k:'followup',stage:6,who:'Claude',t:'Follow-up to the permit office if no answer in 4 business days',naWhen:(j)=>j.permit_status==='Not Required',detect:(j)=>ev(j,/follow(ed)?[- ]?up/i)||j.permit_status==='Approved',act:{type:'chat',who:'claude',seed:'Draft the follow-up email to the permit office on this application (permit #, submitted date, polite status check). Put it in the proposal email.'}},
+ {k:'sealed',stage:6,who:'Claude',t:'Sealed / approved permit received → forwarded to the customer',naWhen:(j)=>j.permit_status==='Not Required',detect:(j)=>hasFile(j,'sealed')||j.permit_status==='Approved',act:{type:'upload',kind:'sealed'}},
+ {k:'spec',stage:7,who:'ChatGPT',t:'Spec sheet / vector package sent to the installer',detect:(j)=>hasFile(j,'spec')||hasFile(j,'vector'),act:{type:'chat',who:'chatgpt',seed:'Spec sheet for the installer: from the pamphlet, measurements and renders on this job, write the fabrication spec (each sign: type, W × H in, cabinet depth, faces, illumination, mounting, colors, text) as a numbered list, note what is missing, and propose the To-Do for the installer.'}},
+ {k:'balance',stage:7,who:'Customer',t:'Balance paid',detect:(j)=>!!j.balance_paid_on,act:{type:'chat',who:'claude',seed:'Intake: balance — date received and method. File balance_paid_on and the event.'}},
+ {k:'install',stage:7,who:'Installer',t:'Install date set → installed',detect:(j)=>!!j.installed,act:{type:'chat',who:'claude',seed:'Intake: install — install date, and whether it is done. File install_date / installed and the event.'}},
+ {k:'after',stage:7,who:'Kusha',t:'After photos',detect:(j)=>hasFile(j,'after'),act:{type:'upload',kind:'after'}},
+];
+const MUST_STAGE={1:'Intake',2:'Feasibility',3:'Design',4:'Pricing',5:'Approval · deposit · landlord',6:'Permit',7:'Build · install'};
+const hasFile=(j,k)=>(j.files||[]).some(f=>f.kind===k);
+const ev=(j,re)=>(j.events||[]).some(e=>re.test(e.text||''));
+const mailHit=(m,re,dir)=>(m||[]).some(x=>(!dir||x.direction===dir)&&re.test((x.subject||'')+' '+(x.text_body||'').slice(0,300)));
+function mustState(j,item,mail){const o=(j.must||{})[item.k]||{};if(o.na===true)return 'na';if(o.na!==false&&((item.naDefault&&item.naDefault(j))||(item.naWhen&&item.naWhen(j))))return 'na';if(o.done===true)return 'done';if(o.done===false)return 'open';let d=false;try{d=!!item.detect(j,mail);}catch{}return d?'auto':'open';}
+function renderMust(j,mail){
+ const c=el('div',null,'card must');const states=MUST.map(it=>[it,mustState(j,it,mail)]);const live=states.filter(([,s])=>s!=='na');const done=live.filter(([,s])=>s==='done'||s==='auto').length;
+ const h=el('div',null,'head');h.append(el('h2','Must-haves'));h.append(el('span',done+' / '+live.length,'pill'));c.append(h);
+ c.append(el('p','What every finished job on Pat’s board had. ✓ found = seen on this card automatically; click the box to override; “n/a” drops it. Each line opens the tool or chat that produces it.','hint'));
+ let stage=0;const ul=el('ul',null,'must');
+ for(const [it,st] of states){if(it.stage!==stage){stage=it.stage;ul.append(el('li',stage+' · '+MUST_STAGE[stage],'grp'));}
+  const li=el('li',null,st);const box=el('input');box.type='checkbox';box.checked=st==='done'||st==='auto';box.disabled=st==='na';box.title=st==='auto'?'Found on the card (click to untick)':st==='done'?'Ticked by you':'Click when done';
+  box.addEventListener('click',async e=>{e.stopPropagation();const m={...(j.must||{})};m[it.k]={...(m[it.k]||{}),done:box.checked};if(box.checked)delete m[it.k].na;j.must=m;try{await api('save',{id:j.id,must:m,...(box.checked&&st!=='auto'?{event:'Done: '+it.t}:{})});}catch(err){alert(err.message);}refresh();});
+  const t=el('span',null,'t');t.append(document.createTextNode(it.t));li.append(box,t);
+  const who=whoOf(it.who);li.append(el('span',who==='kusha'?'you':it.who,ownerCls(who||it.who)));
+  if(st==='auto')li.append(el('span','✓ found','chip'));
+  const acts=el('span',null,'acts');
+  if(st!=='na'&&st!=='done'&&st!=='auto'){const a=el('a',it.act.type==='upload'?'Upload →':it.act.type==='measure'?'Measure →':'Open chat →','act');a.href='#';a.addEventListener('click',e=>{e.preventDefault();mustAction(j,it,it.act);});acts.append(a);
+   if(it.extra){const b=el('a',it.extra.label,'act');b.href='#';b.addEventListener('click',e=>{e.preventDefault();mustAction(j,it,it.extra);});acts.append(b);}}
+  const na=el('a',st==='na'?'needed':'n/a','na');na.href='#';na.addEventListener('click',async e=>{e.preventDefault();const m={...(j.must||{})};m[it.k]={...(m[it.k]||{}),na:st!=='na'};j.must=m;try{await api('save',{id:j.id,must:m});}catch(err){alert(err.message);}refresh();});acts.append(na);
+  li.append(acts);ul.append(li);}
+ c.append(ul);return c;
+}
+function mustAction(j,it,act){
+ const firstBefore=()=>(j.files||[]).find(f=>f.kind==='before'&&/^image\//.test(f.type||''));
+ if(act.type==='chat'){CH.provider=act.who||'claude';openChat(j,null,null,'must-'+it.k,it.t,act.seed);return;}
+ if(act.type==='measure'){const f=firstBefore();if(!f){alert('Add a before photo first.');return;}openMeasure(j,f);return;}
+ if(act.type==='design'){const f=firstBefore();if(!f){alert('Add a before photo first.');return;}openDesign(j,f);return;}
+ if(act.type==='upload'){const sel=$panel.querySelector('select[data-kind]');if(sel){sel.value=act.kind;sel.dispatchEvent(new Event('change'));}const dz=$panel.querySelector('.dropzone');if(dz){dz.scrollIntoView({behavior:'smooth',block:'center'});dz.classList.add('flash');setTimeout(()=>dz.classList.remove('flash'),1600);}}
+}
 function renderFindings(j){
  const c=el('div',null,'card');const cf=j.code_findings||{};c.append(el('h2','Code findings'+(j.address?' ('+j.address.split(',')[0]+')':'')+(cf.prepared?' – prepared '+cf.prepared:'')));
  const b=Array.isArray(cf.bullets)?cf.bullets:[];if(!b.length){c.append(el('p','Pending — Claude fills this from the study (click the study line in To Do).','hint'));return c;}
@@ -84,13 +140,13 @@ function renderFindings(j){
 }
 function renderFiles(j){
  const c=el('div',null,'card');c.append(el('h2','Files'));const files=j.files||[];
- const signKinds=['render','before','measure','zone'];const signs=[...new Set(files.filter(f=>signKinds.includes(f.kind)).map(f=>f.sign_no||1))].sort();
+ const signKinds=['render','before','measure','zone','after'];const signs=[...new Set(files.filter(f=>signKinds.includes(f.kind)).map(f=>f.sign_no||1))].sort();
  const rm=f=>{const x=el('span','remove','rm');x.addEventListener('click',async()=>{if(!window.confirm('Remove '+f.name+'?'))return;try{await api('file_delete',{file_id:f.id});await refresh();}catch(e){alert(e.message);}});return x;};
  if(signs.length){const g=el('div',null,'cols2');for(const n of signs){const col=el('div');col.append(el('h4','Sign '+n));files.filter(f=>signKinds.includes(f.kind)&&(f.sign_no||1)===n).sort((a,b)=>signKinds.indexOf(a.kind)-signKinds.indexOf(b.kind)).forEach(f=>{if(f.url&&f.type.startsWith('image/')){col.append(imageWrap(f.url,f.name,f.kind==='before'||f.kind==='measure'?[['📐 Measure',()=>openMeasure(j,f),'Mark the lines that need dimensions'],['✎ Build design',()=>openDesign(j,f),'Draw where the signs go; ChatGPT renders them; Claude checks the code']]:null));}const cap=el('div',null,'hint');cap.append(document.createTextNode(kindName(f.kind)+' · '),rm(f));col.append(cap);});g.append(col);}c.append(g);}
  const docs=files.filter(f=>!signKinds.includes(f.kind));
  if(docs.length){c.append(el('h3','Documents'));const g=el('div',null,'docs');for(const f of docs){const d=el('div',null,'file');d.append(el('div',f.type==='application/pdf'?'PDF':'FILE','pdf'));const a=el('a',f.name);if(f.url){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';}d.append(a,el('small',kindName(f.kind)),rm(f));g.append(d);}c.append(g);}
  if(!files.length)c.append(el('p','No files yet.','mute'));
- const up=el('div',null,'row');up.style.marginTop='12px';const kind=el('select');kind.style.flex='0 0 auto';kind.style.width='auto';for(const [v,t] of KINDS)kind.append(Object.assign(el('option',t),{value:v}));const sign=el('input');sign.type='number';sign.min='1';sign.max='9';sign.placeholder='Sign #';sign.style.flex='0 0 84px';sign.style.minWidth='0';const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf,.zip,.svg';const msg=el('span',null,'hint');up.append(kind,sign,pick,msg);c.append(up);
+ const up=el('div',null,'row');up.style.marginTop='12px';const kind=el('select');kind.dataset.kind='1';kind.style.flex='0 0 auto';kind.style.width='auto';for(const [v,t] of KINDS)kind.append(Object.assign(el('option',t),{value:v}));const sign=el('input');sign.type='number';sign.min='1';sign.max='9';sign.placeholder='Sign #';sign.style.flex='0 0 84px';sign.style.minWidth='0';const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.png,.jpg,.jpeg,.webp,.gif,.pdf,.zip,.svg';const msg=el('span',null,'hint');up.append(kind,sign,pick,msg);c.append(up);
  let kindTouched=false;kind.addEventListener('change',()=>{kindTouched=true;});
  const guessKind=f=>kindTouched?kind.value:(f.type.startsWith('image/')?'before':f.type==='application/pdf'?'pamphlet':'other');
  const sendAll=async list=>{const filed=[];for(const f of list){msg.textContent='Uploading '+f.name+'…';try{const k=guessKind(f);await uploadFile(j,f,k,sign.value?Number(sign.value):null);filed.push([k,f.name]);}catch(e){msg.textContent=e.message;return;}}await refresh();const hit=filed.find(([k])=>['render','pamphlet','permit_package','sealed','spec','landlord','vector'].includes(k));if(hit)autoFile(j,hit[0],hit[1]);};
