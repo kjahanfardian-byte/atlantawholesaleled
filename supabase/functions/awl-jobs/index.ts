@@ -178,7 +178,7 @@ Deno.serve(async (req:Request)=>{
  }
  function pick2(g:any){const o:Record<string,unknown>={};for(const k of stageFields)if(k in g)o[k]=g[k];return o;}
 });
-function kindLabel(k:string){return ({before:"Before photo",measure:"Measurement photo",render:"Render",zone:"Zone markup",pamphlet:"Pamphlet",permit_package:"Permit package",landlord:"Landlord letter",sealed:"Sealed permit",spec:"Spec sheet",vector:"Vector package",other:"File"} as Record<string,string>)[k]||"File";}
+function kindLabel(k:string){return ({before:"Before photo",measure:"Measurement photo",render:"Render",zone:"Zone markup",pamphlet:"Pamphlet",permit_package:"Permit package",landlord:"Landlord letter",sealed:"Sealed permit",spec:"Spec sheet",vector:"Vector package",license:"Business license",siteplan:"Site plan",after:"After photo",other:"File"} as Record<string,string>)[k]||"File";}
 function defaultFillOut(d:{business:string,address:string,client:string,phone:string,email:string,want:string}){
  return [
   {category:"Client",complete:d.client,pending:d.client?"":"needed"},
