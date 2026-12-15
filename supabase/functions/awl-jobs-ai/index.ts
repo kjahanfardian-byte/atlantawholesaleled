@@ -151,6 +151,16 @@ Deno.serve(async (req:Request)=>{
     return nj?["created:"+nj.slug]:linkId?["linked"]:[];
    }
    const fields:Record<string,unknown>={};for(const k of jobFields)if(plan.fields&&k in plan.fields)fields[k]=plan.fields[k];
+   // enum columns: coerce free text to the allowed values, or drop the field rather than fail the whole save
+   const pickEnum=(v:any,opts:string[],rx:[RegExp,string][])=>{const t=String(v??"").trim();if(!t)return null;const hit=opts.find(o=>o.toLowerCase()===t.toLowerCase());if(hit)return hit;for(const [re,o] of rx)if(re.test(t))return o;return undefined;};
+   if("feasibility_verdict" in fields){const v=pickEnum(fields.feasibility_verdict,["Fits","Fits with changes","Does not fit"],[[/does not fit|doesn't fit|variance/i,"Does not fit"],[/with changes|shrink|if /i,"Fits with changes"],[/fit/i,"Fits"]]);if(v===undefined)delete fields.feasibility_verdict;else fields.feasibility_verdict=v;}
+   if("permit_status" in fields){const v=pickEnum(fields.permit_status,["Not Required","Not Started","Not Submitted","Ready to Submit","Pending Approval","Approved","Denied","Revisions Needed"],[[/not req/i,"Not Required"],[/ready/i,"Ready to Submit"],[/pending|under review|submitted/i,"Pending Approval"],[/approved/i,"Approved"],[/denied/i,"Denied"],[/revis/i,"Revisions Needed"],[/not started/i,"Not Started"]]);if(v===undefined)delete fields.permit_status;else fields.permit_status=v;}
+   if("owner_now" in fields){const v=pickEnum(fields.owner_now,["Kusha","Claude","ChatGPT","Grok","Installer","Customer","Patrick"],[[/installer|andy|coral/i,"Installer"],[/customer|client/i,"Customer"]]);if(v===undefined)delete fields.owner_now;else fields.owner_now=v;}
+   if("status" in fields){const v=pickEnum(fields.status,["Not Started","In Progress","Awaiting Permit","Installation Scheduled","Completed"],[[/permit/i,"Awaiting Permit"],[/install/i,"Installation Scheduled"],[/complete|done/i,"Completed"],[/progress/i,"In Progress"]]);if(v===undefined)delete fields.status;else fields.status=v;}
+   if(typeof fields.stage_no!=="undefined"){const n=Number(fields.stage_no);if(!(n>=1&&n<=14))delete fields.stage_no;else fields.stage_no=n;}
+   // fill_out rows may come at the top level of the proposal: merge by category
+   const fo=Array.isArray(plan.fill_out)?plan.fill_out:(plan.fields&&Array.isArray(plan.fields.fill_out)?null:null);
+   if(fo){const cur=Array.isArray(fields.fill_out)?fields.fill_out as any[]:(Array.isArray(job.fill_out)?job.fill_out.map((r:any)=>({...r})):[]);for(const r of fo){if(!r||typeof r.category!=="string")continue;const i=cur.findIndex((x:any)=>String(x.category).toLowerCase()===r.category.toLowerCase());const row={category:r.category,complete:String(r.complete??""),pending:String(r.pending??"")};if(i>=0)cur[i]={...cur[i],...row};else cur.push(row);}fields.fill_out=cur;}
    const newTodo=todo.map((t:any)=>({...t}));
    if(Array.isArray(plan.todo_done))for(const i of plan.todo_done)if(newTodo[i])newTodo[i].done=true;
    if(Array.isArray(plan.todo_add))for(const t of plan.todo_add)if(t&&typeof t.text==="string"&&!newTodo.some((x:any)=>x.text===t.text))newTodo.push({who:String(t.who||""),text:t.text.slice(0,300),done:false});
