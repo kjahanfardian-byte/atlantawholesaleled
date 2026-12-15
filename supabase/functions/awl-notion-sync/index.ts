@@ -55,6 +55,19 @@ Deno.serve(async (req:Request)=>{
  const write=async(path:string,method:string,payload:unknown,prefer="return=minimal")=>{const r=await sb(path,{method,body:JSON.stringify(payload),headers:{Prefer:prefer}});if(!r.ok)throw Error("write "+path+" "+r.status+" "+(await r.text()).slice(0,200));return prefer.includes("representation")?r.json():null;};
  const store=(path:string,init:RequestInit={})=>fetch(base+"/storage/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,...(init.headers||{})}});
  const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key,notion_token,notion_sync_since,anthropic_api_key,ai_model)")).map((r:{key:string,value:string})=>[r.key,r.value]));
+ // Notion integration webhook (no site auth): first call carries verification_token; later calls are HMAC-signed with it
+ if(data&&typeof data==="object"&&(typeof data.verification_token==="string"||(typeof data.type==="string"&&data.entity))){
+  if(typeof data.verification_token==="string"){await (async()=>{const r=await sb("awl_settings?on_conflict=key",{method:"POST",body:JSON.stringify({key:"notion_webhook_token",value:data.verification_token}),headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});if(!r.ok)throw Error("store token");})().catch(()=>{});return reply({ok:true});}
+  const [tokRow]=await read("awl_settings?select=value&key=eq.notion_webhook_token");const sig=req.headers.get("x-notion-signature")||"";
+  if(tokRow?.value){const k=await crypto.subtle.importKey("raw",enc.encode(tokRow.value),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const mac=new Uint8Array(await crypto.subtle.sign("HMAC",k,enc.encode(body)));const hex="sha256="+Array.from(mac).map(b=>b.toString(16).padStart(2,"0")).join("");if(hex!==sig)return reply({error:"bad signature"},401);}
+  const p=pid(String(data.entity?.id||""));if(!p)return reply({ok:true,ignored:true});
+  const parentId=pid(String(data.data?.parent?.id||data.data?.parent?.data_source_id||""));
+  // queue the work: run the sync for that page (or discovery for a new card) via our own API key, and ack Notion fast
+  const [k]=await read("awl_settings?select=value&key=eq.jobs_api_key");const links=await read("awl_notion_links?select=job_id&page_id=eq."+p);
+  const jobId=links[0]?.job_id;const payload=jobId?{action:"sync",job_id:jobId}:{action:"sync"};
+  fetch(base+"/functions/v1/awl-notion-sync",{method:"POST",headers:{"Content-Type":"application/json","x-awl-key":k?.value||""},body:JSON.stringify(payload)}).catch(()=>{});
+  return reply({ok:true,queued:jobId?"page":"discover",parent:parentId||null});
+ }
  let authed=false;const key=req.headers.get("x-awl-key")||data.key;
  if(typeof key==="string"&&settings.jobs_api_key&&key===settings.jobs_api_key)authed=true;
  if(!authed){try{const token=data.token;if(typeof token!=="string"||!/^([\w-]{10,1500})\.([\w-]{43})$/.test(token))return unauth();const [p,s]=token.split(".");const identity=JSON.parse(new TextDecoder().decode(bytes(p)));if(typeof identity.email!=="string"||!Number.isFinite(identity.exp)||identity.exp<=Date.now())return unauth();if(!settings.session_secret||!settings.admin_email||identity.email.toLowerCase()!==settings.admin_email.toLowerCase())return unauth();const k=await crypto.subtle.importKey("raw",enc.encode(settings.session_secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);if(!await crypto.subtle.verify("HMAC",k,bytes(s),enc.encode(p)))return unauth();}catch{return unauth();}}

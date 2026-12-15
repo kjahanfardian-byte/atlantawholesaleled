@@ -50,8 +50,9 @@ const refresh=()=>CUR?loadJob(CUR.slug):Promise.resolve();
 function renderCard(j){
  const w=el('div');
  const head=el('div',null,'card');const h=el('div',null,'head');h.append(el('h1',j.name));const pills=el('div',null,'pills');pills.append(el('span',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'pill'),el('span',j.owner_now,ownerCls(j.owner_now)),el('span',j.status,'pill'),el('span','Permit: '+j.permit_status,'pill'));h.append(pills);head.append(h);
- const nl=el('p',null,'nextline');nl.append(el('b','Next: '),document.createTextNode(j.next_action||'—'));head.append(nl);w.append(head);
- const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderNotion(j),renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
+ const nl=el('p',null,'nextline');nl.append(el('b','Next: '),document.createTextNode(j.next_action||'—'));const ns=el('span',null,'nsync');nl.append(ns);head.append(nl);w.append(head);
+ call(NOTION,'status',{job_id:j.id}).then(st=>{const ls=st.links||[];if(!ls.length)return;const last=ls.map(l=>l.last_synced_at).filter(Boolean).sort().pop();ns.replaceChildren(document.createTextNode('Notion · '+(st.token?(last?'synced '+fmtDate(last):'not synced yet'):'key missing')+' · '));const a=el('a','sync now');a.href='#';a.addEventListener('click',async e=>{e.preventDefault();a.textContent='syncing…';try{await call(NOTION,'sync',{job_id:j.id});await refresh();}catch(err){a.textContent=err.message;}});ns.append(a);if(!st.token){const k=el('a',' · add key');k.href='#';k.addEventListener('click',e=>{e.preventDefault();openKeys();});ns.append(k);}}).catch(()=>{});
+ const mustHost=el('div');mustHost.append(renderMust(j,[]));w.append(mustHost,renderTodo(j),renderFindings(j),renderFiles(j));const mailHost=el('div');w.append(mailHost,renderLog(j),renderStages(j));call(AI,'inbox',{id:j.id}).then(r=>{mailHost.replaceChildren(renderMail(j,r.mail||[]));mustHost.replaceChildren(renderMust(j,r.mail||[]));}).catch(()=>mailHost.replaceChildren(renderMail(j,[])));
  return w;
 }
 function renderFillOut(j){
@@ -192,6 +193,17 @@ function renderFiles(j){
 }
 async function uploadFile(j,file,kind,sign,opts={}){const s=await api('upload',{id:j.id,kind,name:file.name});const put=await fetch(s.put,{method:'PUT',body:file,headers:{'Content-Type':s.type,'x-upsert':'false'}});if(!put.ok)throw Error('Upload failed ('+put.status+')');await api('upload_done',{id:j.id,path:s.path,kind,name:file.name,size:file.size,sign_no:sign||null,event:opts.event});return s.path;}
 
+
+/* ---------------- KEYS (Anthropic · OpenAI · Notion) ---------------- */
+async function openKeys(){
+ const m=el('div',null,'keysm');const box=el('div',null,'box');m.append(box);box.append(el('h3','Keys'));box.append(el('p','Stored server-side, never shown again. Paste once.','hint'));
+ let have={};try{const r=await api('ai_keys',{});have=r.keys||{};}catch{}
+ let nst={};try{nst=await call(NOTION,'status',{});}catch{}
+ const rows=[['Anthropic (Claude)','anthropic_api_key','sk-ant-…',have.anthropic_api_key||''],['OpenAI (ChatGPT)','openai_api_key','sk-…',have.openai_api_key||''],['Notion integration','notion_token','ntn_… — Settings → Connections → Develop or manage integrations → New (internal, read-only); then share the Sign Projects board with it',nst.token?'saved':'']];
+ for(const [lab,key,ph,cur] of rows){const r=el('div',null,'krow');r.append(el('label',lab));const inp=el('input');inp.type='password';inp.autocomplete='off';inp.placeholder=cur?'saved '+cur+' — paste to replace':ph;inp.title=ph;const b=el('button','Save','sm');b.type='button';r.append(inp,b);box.append(r);b.addEventListener('click',async()=>{const v=inp.value.trim();if(!v)return;b.disabled=true;try{if(key==='notion_token')await call(NOTION,'set_token',{value:v});else await api('set_ai_key',{key_name:key,value:v});b.textContent='Saved';inp.value='';inp.placeholder='saved';}catch(e){b.textContent='Save';alert(e.message);}finally{b.disabled=false;}});}
+ const close=el('button','Close','ghost');close.type='button';close.style.marginTop='10px';close.addEventListener('click',()=>m.remove());box.append(close);m.addEventListener('click',e=>{if(e.target===m)m.remove();});document.body.append(m);
+}
+document.getElementById('keysbtn')?.addEventListener('click',e=>{e.preventDefault();openKeys();});
 /* ---------------- NOTION SYNC (one-way: Pat's board → this job) ---------------- */
 function renderNotion(j){
  const c=el('div',null,'card');c.append(el('h2','Notion'));const body=el('div');c.append(body);
