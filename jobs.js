@@ -71,7 +71,7 @@ function renderTodo(j){
  const c=el('div',null,'card');c.append(el('h2','To Do Timeline'));c.append(el('p','Click a line to open it in chat. Answer, let it propose, say yes — it files itself.','hint'));
  const items=Array.isArray(j.todo)?j.todo:[];const ul=el('ul',null,'todo');
  items.forEach((it,i)=>{const li=el('li',null,it.done?'done':'');const box=el('input');box.type='checkbox';box.checked=!!it.done;box.addEventListener('click',e=>{e.stopPropagation();it.done=box.checked;li.className=it.done?'done':'';api('save',{id:j.id,todo:items,...(it.done?{event:'Done: '+it.text.slice(0,120)}:{})}).catch(e=>alert(e.message));});
-  const s=el('span',null,'t');if(it.who)s.append(el('b',it.who+': '));s.append(rich(it.text));li.append(box,s);const who=whoOf(it.who);if(who)li.append(el('span',who==='kusha'?'you':who,ownerCls(who)));li.addEventListener('click',()=>taskDialog(j,items,i));ul.append(li);});
+  const s=el('span',null,'t');if(it.who)s.append(el('b',it.who+': '));s.append(rich(it.text));li.append(box,s);if(it.draft&&it.draft.body){const d=el('span','✉ draft ready — click to send','draft');li.append(d);}const who=whoOf(it.who);if(who)li.append(el('span',who==='kusha'?'you':who,ownerCls(who)));li.addEventListener('click',()=>{if(it.draft&&it.draft.body)openDraft(j,items,i);else taskDialog(j,items,i);});ul.append(li);});
  if(!items.length)ul.append(el('li','Nothing open.','mute'));c.append(ul);
  const row=el('div',null,'row');row.style.marginTop='8px';const who=el('select');for(const o of ['Kusha','Claude','ChatGPT','Installer','Customer',''])who.append(Object.assign(el('option',o||'(no owner)'),{value:o}));who.style.flex='0 0 auto';who.style.width='auto';const text=el('input');text.placeholder='Add a line…';const add=el('button','Add','sm');add.type='button';row.append(who,text,add);c.append(row);
  const go=()=>{const t=text.value.trim();if(!t)return;items.push({who:who.value,text:t,done:false});api('save',{id:j.id,todo:items}).then(refresh).catch(e=>alert(e.message));};add.addEventListener('click',go);text.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
@@ -282,6 +282,7 @@ async function attachImages(files){
 }
 $chat.addEventListener('paste',e=>{const items=[...(e.clipboardData?.items||[])].filter(i=>i.kind==='file'&&i.type.startsWith('image/'));if(!items.length)return;e.preventDefault();attachImages(items.map(i=>i.getAsFile()));});
 let cdepth=0;$chat.addEventListener('dragenter',e=>{e.preventDefault();cdepth++;$chat.classList.add('over');});$chat.addEventListener('dragover',e=>{e.preventDefault();});$chat.addEventListener('dragleave',()=>{cdepth=Math.max(0,cdepth-1);if(!cdepth)$chat.classList.remove('over');});$chat.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();cdepth=0;$chat.classList.remove('over');attachImages(e.dataTransfer.files);});
+function openDraft(j,items,i){const it=items[i];const d=it.draft||{};CH.replyTo=null;CH.draftProp={summary:'Sends from patrick@atlantawholesaleled.com; the line gets ticked and the send is logged.',email:{to:d.to||'',subject:d.subject||'',body:d.body||''},todo_done:[i],event:d.event||('Email sent: '+(d.subject||it.text).slice(0,120))};openChat(j,items,i,'todo-'+i,'Email · '+it.text.slice(0,60));}
 function openChat(j,items,index,key,title,seed,thread){
  CH={...CH,job:j,thread:thread||null,items,index,key,proposal:null,pending:[]};renderPending();$ctitle.textContent=title;
  $chat.classList.add('on');if(j)$panel.classList.add('with-chat');document.querySelector('main').classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
@@ -289,6 +290,7 @@ function openChat(j,items,index,key,title,seed,thread){
 }
 async function chatLoad(seed){
  if(seed==null)seed=CH.seed||'';
+ if(CH.draftProp){const p=CH.draftProp;CH.draftProp=null;$cmsgs.replaceChildren(addMsg('system','Draft ready. Edit anything below, then Send — it goes out from patrick@atlantawholesaleled.com. Or tell me what to change.'));showProposal(p);return;}
  if(CH.blank){$cmsgs.replaceChildren(addMsg('system','New email — fill it in below, or tell me what to write and I\u2019ll draft it.'));showProposal({summary:'Blank email',email:{to:CH.blank.to||'',subject:CH.blank.subject||'',body:CH.blank.body||''}});CH.blank=null;return;}
  $cmsgs.replaceChildren(addMsg('system','Loading…'));$cprop.hidden=true;
  try{if(seed){CH.seed='';$cmsgs.replaceChildren();await chatSend(seed,false,true);return;}
@@ -314,7 +316,7 @@ $('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('ke
 function showProposal(p){
  CH.proposal=p;$cprop.hidden=false;$cprop.replaceChildren();
  $cprop.append(el('h4',p.email?'Email draft — send it?':p.create_job?'Good? Create this job:':'Good? This is what gets filed:'),el('div',p.summary||'(no summary)','sum'));
- if(p.email){const em=el('div',null,'em');const to=el('input');to.value=p.email.to||(CH.replyTo&&CH.replyTo.to)||CH.job.client_email||'';const sub=el('input');sub.value=p.email.subject||(CH.replyTo&&CH.replyTo.subject)||'';const body=el('textarea');body.value=p.email.body||'';const l1=el('label','To'),l2=el('label','Subject'),l3=el('label','Message');l1.append(to);l2.append(sub);l3.append(body);em.append(l1,l2,l3);$cprop.append(em);
+ if(p.email){const em=el('div',null,'em');const to=el('input');to.value=p.email.to||(CH.replyTo&&CH.replyTo.to)||CH.job.client_email||'';const sub=el('input');sub.value=p.email.subject||(CH.replyTo&&CH.replyTo.subject)||'';const body=el('textarea');body.value=p.email.body||'';const l1=el('label','To'),l2=el('label','Subject'),l3=el('label','Message');l1.append(to);l2.append(sub);l3.append(body);em.append(el('div','From: Atlanta Wholesale LED <patrick@atlantawholesaleled.com>','hint'),l1,l2,l3);$cprop.append(em);
   const row=el('div',null,'row');row.style.marginTop='10px';const send=el('button','Send email','primary');send.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(send,no,msg);$cprop.append(row);
   send.addEventListener('click',async()=>{send.disabled=true;msg.textContent='Sending…';try{
    if(CH.thread||!CH.job)await mailApi('send',{to:to.value.trim(),cc:(CH.replyTo&&CH.replyTo.cc)||'',subject:sub.value.trim(),body:body.value,in_reply_to:CH.replyTo?CH.replyTo.id:undefined,job_id:CH.job?CH.job.id:undefined});
