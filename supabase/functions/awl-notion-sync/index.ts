@@ -79,7 +79,7 @@ Deno.serve(async (req:Request)=>{
   if(action==="link"){const jobId=String(data.job_id||"");const p=pid(String(data.page||""));if(!/^[a-f0-9-]{36}$/.test(jobId)||!p)return reply({error:"job_id and a Notion page URL/id are required"},400);await write("awl_notion_links?on_conflict=job_id,page_id","POST",{job_id:jobId,page_id:p,label:String(data.label||"").slice(0,120)||null},"resolution=merge-duplicates,return=minimal");return reply({ok:true});}
   if(action==="unlink"){const jobId=String(data.job_id||"");const p=pid(String(data.page||""));await write("awl_notion_links?job_id=eq."+jobId+"&page_id=eq."+p,"DELETE",{});return reply({ok:true});}
   if(action!=="sync")return reply({error:"Unknown action"},400);
-  if(!settings.notion_token)return reply({error:"No Notion token saved yet — paste the internal integration secret in the Notion box on a job."},503);
+  if(!settings.notion_token){const fromCron=!!req.headers.get("x-awl-key")&&!data.job_id;if(fromCron)return reply({ok:true,skipped:"no notion token saved yet"});return reply({error:"No Notion token saved yet — paste the internal integration secret under ⚙ Keys."},503);}
 
   // ---------- Notion API ----------
   const nf=async(path:string,init:RequestInit={})=>{const r=await fetch("https://api.notion.com/v1/"+path,{...init,headers:{Authorization:"Bearer "+settings.notion_token,"Notion-Version":NOTION_VER,"Content-Type":"application/json",...(init.headers||{})}});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error("notion "+r.status+" "+(j.message||"").slice(0,160));return j;};

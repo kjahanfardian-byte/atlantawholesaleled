@@ -30,7 +30,7 @@ Deno.serve(async (req:Request)=>{
  const read=async(path:string)=>{const r=await sb(path);if(!r.ok)throw Error("read "+path+" "+r.status);return r.json();};
  const write=async(path:string,method:string,payload:unknown,prefer="return=representation")=>{const r=await sb(path,{method,body:JSON.stringify(payload),headers:{Prefer:prefer}});if(!r.ok)throw Error("write "+path+" "+r.status+" "+await r.text());return prefer.includes("representation")?r.json():null;};
  const store=(path:string,init:RequestInit={})=>fetch(base+"/storage/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,...(init.headers||{})}});
- const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key)")).map((r:{key:string,value:string})=>[r.key,r.value]));
+ const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key,resend_api_key,from_email,reply_to)")).map((r:{key:string,value:string})=>[r.key,r.value]));
 
  // --- public intake (no auth) ---
  if(action==="intake"){
@@ -42,6 +42,8 @@ Deno.serve(async (req:Request)=>{
   const [job]=await write("awl_jobs","POST",{slug,name:business,business,address,client_name:client,client_phone:phone,client_email:email,what_they_want:want,sign_kind:kind,owner_now:"Claude",next_action:"Claude: build the card, name it Business · Jurisdiction, run the study",fill_out:defaultFillOut({business,address,client,phone,email,want}),todo:[{who:"Claude",text:"score the intake, find the jurisdiction, start the study",done:false}]});
   await seedStages(job.id);
   await write("awl_job_events","POST",{job_id:job.id,text:"Job started from the intake form: "+business+", "+address},"return=minimal");
+  // tell the office a lead landed (best effort — the job exists either way)
+  try{const to=settings.reply_to||settings.from_email;if(settings.resend_api_key&&settings.from_email&&to){const text="New sign request from the website form.\n\nBusiness: "+business+"\nAddress: "+address+"\nContact: "+(client||"—")+" · "+(phone||"—")+" · "+(email||"—")+"\nSign type: "+(kind||"—")+"\n\nWhat they want:\n"+(want||"—")+"\n\nOpen the job: https://atlantawholesaleled.com/jobs.html?job="+job.slug;await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to:[to.replace(/.*<([^>]+)>.*/,"$1")],subject:"New sign request — "+business+" ("+address.split(",")[0]+")",text})});}}catch{}
   return reply({ok:true,slug:job.slug});
  }
 
@@ -95,9 +97,15 @@ Deno.serve(async (req:Request)=>{
    job.stages=await read("awl_job_stages?select=*&job_id=eq."+id+"&order=stage_no.asc");
    job.events=await read("awl_job_events?select=id,at,text,created_at&job_id=eq."+id+"&order=at.desc,created_at.desc&limit=500");
    const files=await read("awl_job_files?select=id,kind,sign_no,name,path,type,size,meta,created_at&job_id=eq."+id+"&order=kind.asc,sign_no.asc,created_at.asc&limit=500");
-   for(const f of files){
-    const r=await store("object/sign/"+bucket+"/"+f.path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});
-    f.url=r.ok?base+"/storage/v1"+(await r.json()).signedURL:null;
+   if(files.length){
+    let signed:any[]=[];
+    try{const r=await store("object/sign/"+bucket,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600,paths:files.map((f:any)=>f.path)})});if(r.ok)signed=await r.json();}catch{}
+    const byPath=new Map(signed.filter((x:any)=>x&&x.signedURL).map((x:any)=>[String(x.path).replace(/^\/+/,""),x.signedURL]));
+    for(const f of files){
+     let u=byPath.get(f.path);
+     if(!u){const r=await store("object/sign/"+bucket+"/"+f.path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});u=r.ok?(await r.json()).signedURL:null;}
+     f.url=u?base+"/storage/v1"+u:null;
+    }
    }
    job.files=files;
    return reply({job});
@@ -161,6 +169,21 @@ Deno.serve(async (req:Request)=>{
    const [f]=await read("awl_job_files?select=path&id=eq."+data.file_id);
    if(f){await store("object/"+bucket,{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({prefixes:[f.path]})});await write("awl_job_files?id=eq."+data.file_id,"DELETE",{},"return=minimal");}
    return reply({ok:true});
+  }
+  if(action==="daily"){
+   if(!(typeof key==="string"&&key===settings.jobs_api_key))return reply({error:"API key only"},403);
+   const jobs=await read("awl_jobs?select=id,slug,name,status,permit_status,permit_submitted_on,permit_office,todo,updated_at&status=neq.Completed&limit=500");
+   const today=new Date();const bizDays=(from:string)=>{let d=new Date(from+"T12:00:00Z"),n=0;while(d<today){d=new Date(d.getTime()+86400000);const w=d.getUTCDay();if(w!==0&&w!==6)n++;}return n;};
+   const out:any[]=[];
+   for(const j of jobs){
+    const todo=Array.isArray(j.todo)?j.todo:[];
+    if(j.permit_status==="Pending Approval"&&/^\d{4}-\d{2}-\d{2}/.test(String(j.permit_submitted_on||""))&&bizDays(String(j.permit_submitted_on).slice(0,10))>=4){
+     const has=todo.some((t:any)=>!t.done&&/follow[- ]?up.*permit|permit.*follow[- ]?up/i.test(String(t.text||"")));
+     const ev=await read("awl_job_events?select=id&job_id=eq."+j.id+"&text=ilike.*follow*&at=gte."+new Date(today.getTime()-6*86400000).toISOString().slice(0,10)+"&limit=1");
+     if(!has&&!ev.length){todo.push({who:"Claude",text:"follow up with the permit office — submitted "+bizDays(String(j.permit_submitted_on).slice(0,10))+" business days ago, no decision filed",done:false});await write("awl_jobs?id=eq."+j.id,"PATCH",{todo},"return=minimal");await write("awl_job_events","POST",{job_id:j.id,text:"Permit follow-up is due (no decision after 4 business days) — To-Do added"},"return=minimal");out.push({job:j.name,added:"permit follow-up"});}
+    }
+   }
+   return reply({ok:true,checked:jobs.length,changes:out});
   }
   if(action==="delete_job"){
    const id=await jobId();

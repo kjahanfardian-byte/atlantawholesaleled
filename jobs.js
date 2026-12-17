@@ -23,11 +23,25 @@ function rich(text){const f=document.createDocumentFragment();String(text||'').s
 
 /* ---------------- BOARD ---------------- */
 let JOBS=[];const closed=new Set(JSON.parse(localStorage.getItem('awl_jobs_closed')||'["Completed"]'));
-function renderBoard(){
- $view.replaceChildren();
- const board=el('div',null,'board');
- for(const [s,color] of STATUS){const list=JOBS.filter(j=>j.status===s);const col=el('div',null,'col'+(closed.has(s)?' closed':''));const h=el('div',null,'colh');const dot=el('span',null,'dot');dot.style.background=color;h.append(dot,el('b',s),el('span',String(list.length),'n'),el('span',closed.has(s)?'▸':'▾','tw'));h.addEventListener('click',()=>{closed.has(s)?closed.delete(s):closed.add(s);localStorage.setItem('awl_jobs_closed',JSON.stringify([...closed]));renderBoard();});col.append(h);
-  const cards=el('div',null,'cards');for(const j of list){const c=el('div',null,'jc'+(CUR&&CUR.id===j.id?' sel':''));c.append(el('b',j.name));c.append(el('div',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'st'));c.append(el('span',j.owner_now,ownerCls(j.owner_now)));if(j.next_action)c.append(el('div',j.next_action,'next'));c.addEventListener('click',()=>openPanel(j.slug));cards.append(c);}
+let BQ='';const daysAgo=s=>{if(!s)return null;return Math.floor((Date.now()-new Date(s).getTime())/86400000);};
+function renderKpis(){
+ const open=JOBS.filter(j=>j.status!=='Completed');const n=x=>Number(x)||0;
+ const pipeline=open.reduce((a,j)=>a+n(j.total_cost),0);
+ const depDue=open.filter(j=>n(j.deposit_amount)&&!j.deposit_paid).reduce((a,j)=>a+n(j.deposit_amount),0);
+ const balDue=open.filter(j=>n(j.total_cost)&&j.deposit_paid&&!j.balance_paid_on).reduce((a,j)=>a+(n(j.total_cost)-n(j.deposit_amount)),0);
+ const permits=open.filter(j=>j.permit_status==='Pending Approval').length;
+ const stale=open.filter(j=>(daysAgo(j.updated_at)??0)>=7).length;
+ const installs=open.filter(j=>j.install_date).length;
+ const k=el('div',null,'bkpis');
+ for(const [lab,v,cls] of [['Open jobs',String(open.length)],['Pipeline',money(pipeline)||'$0'],['Deposits due',money(depDue)||'$0',depDue?'warn':''],['Balances due',money(balDue)||'$0',balDue?'warn':''],['Permits pending',String(permits)],['Installs set',String(installs)],['Idle 7d+',String(stale),stale?'bad':'']]){const d=el('div',null,'kpi'+(cls?' '+cls:''));d.append(el('small',lab),el('b',v));k.append(d);}
+ const q=el('input');q.type='search';q.placeholder='Find a job…';q.value=BQ;q.className='bq';q.addEventListener('input',()=>{BQ=q.value;renderBoard(true);setTimeout(()=>{const i=$view.querySelector('.bq');if(i&&document.activeElement!==i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},0);});k.append(q);
+ return k;
+}
+function renderBoard(keep){
+ $view.replaceChildren();$view.append(renderKpis());
+ const board=el('div',null,'board');const ql=BQ.trim().toLowerCase();
+ for(const [s,color] of STATUS){const list=JOBS.filter(j=>j.status===s&&(!ql||[j.name,j.business,j.address,j.client_name,j.jurisdiction,j.next_action].some(x=>String(x||'').toLowerCase().includes(ql))));const col=el('div',null,'col'+(closed.has(s)?' closed':''));const h=el('div',null,'colh');const dot=el('span',null,'dot');dot.style.background=color;h.append(dot,el('b',s),el('span',String(list.length),'n'),el('span',closed.has(s)?'▸':'▾','tw'));h.addEventListener('click',()=>{closed.has(s)?closed.delete(s):closed.add(s);localStorage.setItem('awl_jobs_closed',JSON.stringify([...closed]));renderBoard();});col.append(h);
+  const cards=el('div',null,'cards');for(const j of list){const c=el('div',null,'jc'+(CUR&&CUR.id===j.id?' sel':''));c.append(el('b',j.name));c.append(el('div',(j.stage_no||1)+'/14 · '+(j.stage_name||'Intake'),'st'));c.append(el('span',j.owner_now,ownerCls(j.owner_now)));const da=daysAgo(j.updated_at);if(da!=null){const ag=el('span',da===0?'today':da+'d',' age'+(da>=7&&j.status!=='Completed'?' stale':''));ag.title='Last change '+fmtDate(String(j.updated_at).slice(0,10));c.append(ag);}if(j.permit_status==='Pending Approval')c.append(el('span','permit pending','pill'));if(j.next_action)c.append(el('div',j.next_action,'next'));c.addEventListener('click',()=>openPanel(j.slug));cards.append(c);}
   if(!list.length)cards.append(el('p','—','dim'));col.append(cards);board.append(col);}
  $view.append(board);
 }
@@ -59,11 +73,12 @@ function renderFillOut(j){
  const c=el('div',null,'card');c.append(el('h2','Fill out'));const rows=Array.isArray(j.fill_out)?j.fill_out:[];
  const t=el('table');const th=el('thead');const tr=el('tr');for(const x of ['Categories','Complete','Pending'])tr.append(el('th',x));th.append(tr);t.append(th);const tb=el('tbody');
  const paint=row=>{row.className=row.children[2].textContent.trim()?'y':'';};
- const addRow=r=>{const row=el('tr');row.append(el('td',r.category));for(const k of ['complete','pending']){const td=el('td',r[k]||'');td.contentEditable='true';td.addEventListener('input',()=>{r[k]=td.textContent.trim();paint(row);sv.hidden=false;});row.append(td);}paint(row);tb.append(row);};
+ let tmr=null;const autosave=()=>{clearTimeout(tmr);sv.hidden=false;sv.textContent='Saving…';tmr=setTimeout(async()=>{try{await api('save',{id:j.id,fill_out:rows});sv.textContent='Saved ✓';setTimeout(()=>{sv.hidden=true;sv.textContent='Save';},1200);}catch(e){sv.textContent='Save';alert(e.message);}},900);};
+ const addRow=r=>{const row=el('tr');row.append(el('td',r.category));for(const k of ['complete','pending']){const td=el('td',r[k]||'');td.contentEditable='true';td.addEventListener('input',()=>{r[k]=td.textContent.trim();paint(row);autosave();});row.append(td);}paint(row);tb.append(row);};
  rows.forEach(addRow);t.append(tb);c.append(t);
  const bar=el('div',null,'row');bar.style.marginTop='8px';const sv=el('button','Save','primary sm');sv.type='button';sv.hidden=true;const add=el('button','+ Row','ghost sm');add.type='button';bar.append(sv,add);c.append(bar);
  sv.addEventListener('click',async()=>{sv.disabled=true;try{await api('save',{id:j.id,fill_out:rows});sv.hidden=true;}catch(e){alert(e.message);}finally{sv.disabled=false;}});
- add.addEventListener('click',()=>{const name=window.prompt('Row name:');if(!name)return;rows.push({category:name,complete:'',pending:''});addRow(rows[rows.length-1]);sv.hidden=false;});
+ add.addEventListener('click',()=>{const name=window.prompt('Row name:');if(!name)return;rows.push({category:name,complete:'',pending:''});addRow(rows[rows.length-1]);autosave();});
  return c;
 }
 function whoOf(w){const s=String(w||'').toLowerCase();if(s.includes('claude')||s.includes('grok'))return 'claude';if(s.includes('chatgpt'))return 'chatgpt';if(s.includes('installer')||s.includes('andy'))return 'installer';if(s.includes('customer'))return 'customer';if(s.includes('kusha'))return 'kusha';return '';}
@@ -252,8 +267,8 @@ function imageWrap(url,name,extra){
 const $chat=$('chat'), $cmsgs=$('cmsgs'), $cprop=$('cprop'), $cinput=$('cinput'), $ctitle=$('ctitle');
 let CH={job:null,thread:null,items:null,index:null,key:null,provider:localStorage.getItem('awl_ai_provider')||'claude',proposal:null,replyTo:null,blank:null};
 const aiTarget=()=>({id:CH.job?CH.job.id:undefined,thread_key:CH.thread||undefined});
-function closeChat(){if(typeof setSelMode==='function')setSelMode(false);CH.sel=[];if(typeof renderSel==='function')renderSel();$chat.classList.remove('on');$panel.classList.remove('with-chat');document.querySelector('main').classList.remove('with-chat');CH.job=null;CH.thread=null;}
-$('cclose').addEventListener('click',closeChat);
+function closeChat(){if(typeof setSelMode==='function')setSelMode(false);CH.sel=[];if(typeof renderSel==='function')renderSel();$chat.classList.remove('on');$chat.classList.remove('min');if(typeof $cfab!=='undefined')$cfab.hidden=true;$panel.classList.remove('with-chat');document.querySelector('main').classList.remove('with-chat');CH.job=null;CH.thread=null;}
+$('cclose').addEventListener('click',()=>{if(narrow()&&CH.job){minChat();return;}closeChat();});
 $('pclaude').addEventListener('click',()=>setProvider('claude'));$('pgpt').addEventListener('click',()=>setProvider('chatgpt'));
 $('creset').addEventListener('click',()=>{if(!CH.job&&!CH.thread)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
 function setProvider(p){CH.provider=p;localStorage.setItem('awl_ai_provider',p);$('pclaude').setAttribute('aria-pressed',String(p==='claude'));$('pgpt').setAttribute('aria-pressed',String(p==='chatgpt'));if(CH.job||CH.thread)chatLoad();}
@@ -283,9 +298,11 @@ async function attachImages(files){
 $chat.addEventListener('paste',e=>{const items=[...(e.clipboardData?.items||[])].filter(i=>i.kind==='file'&&i.type.startsWith('image/'));if(!items.length)return;e.preventDefault();attachImages(items.map(i=>i.getAsFile()));});
 let cdepth=0;$chat.addEventListener('dragenter',e=>{e.preventDefault();cdepth++;$chat.classList.add('over');});$chat.addEventListener('dragover',e=>{e.preventDefault();});$chat.addEventListener('dragleave',()=>{cdepth=Math.max(0,cdepth-1);if(!cdepth)$chat.classList.remove('over');});$chat.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();cdepth=0;$chat.classList.remove('over');attachImages(e.dataTransfer.files);});
 function openDraft(j,items,i){const it=items[i];const d=it.draft||{};CH.replyTo=null;CH.draftProp={summary:'Sends from patrick@atlantawholesaleled.com; the line gets ticked and the send is logged.',email:{to:d.to||'',subject:d.subject||'',body:d.body||''},todo_done:[i],event:d.event||('Email sent: '+(d.subject||it.text).slice(0,120))};openChat(j,items,i,'todo-'+i,'Email · '+it.text.slice(0,60));}
+const narrow=()=>window.matchMedia('(max-width:900px)').matches;const $cfab=el('button','✦ Ask AI','cfab');$cfab.type='button';$cfab.hidden=true;document.body.append($cfab);$cfab.addEventListener('click',()=>{$chat.classList.remove('min');$cfab.hidden=true;$cinput.focus();});
+function minChat(){$chat.classList.add('min');$cfab.hidden=false;}
 function openChat(j,items,index,key,title,seed,thread){
  CH={...CH,job:j,thread:thread||null,items,index,key,proposal:null,pending:[]};renderPending();$ctitle.textContent=title;
- $chat.classList.add('on');if(j)$panel.classList.add('with-chat');document.querySelector('main').classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
+ $chat.classList.add('on');if(narrow()&&key==='free')minChat();else{$chat.classList.remove('min');$cfab.hidden=true;}if(j)$panel.classList.add('with-chat');document.querySelector('main').classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
  CH.seed=seed||'';setProvider(CH.provider);
 }
 async function chatLoad(seed){

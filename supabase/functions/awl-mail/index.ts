@@ -4,7 +4,7 @@ const origin = new Set(["https://atlantawholesaleled.com","https://www.atlantawh
 const enc=new TextEncoder();
 const bytes=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const norm=(s:string)=>String(s||"").replace(/^\s*((re|fw|fwd|aw|sv)\s*:\s*)+/i,"").replace(/\s+/g," ").trim().toLowerCase();
+const norm=(s:string)=>String(s||"").replace(/^\s*((re|fw|fwd|aw|sv|automatic reply|auto(matic)?[- ]?reply|autoreply|out of office)\s*:\s*|\[(external|ext)\]\s*)+/i,"").replace(/\s+/g," ").trim().toLowerCase();
 const addr=(s:string)=>{const m=String(s||"").match(/<([^>]+)>/);return (m?m[1]:String(s||"")).trim().toLowerCase();};
 const ours=(e:string)=>/@atlantawholesaleled\.com$/i.test(e)||/^futureledsigns1810@gmail\.com$/i.test(e);
 
