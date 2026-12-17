@@ -38,6 +38,9 @@ Deno.serve(async (req:Request)=>{
   const f=(k:string,max:number)=>typeof data[k]==="string"?data[k].trim().slice(0,max):"";
   const business=f("business",120), address=f("address",240), client=f("client_name",120), phone=f("client_phone",40), email=f("client_email",254), want=f("what_they_want",3000), kind=f("sign_kind",80);
   if(!business||!address||!(phone||email))return reply({error:"Business, address and a phone or email are required"},400);
+  // flood guard: the public form creates real jobs, so cap it (10 per hour overall)
+  const recent=await read("awl_job_events?select=id&text=like.Job%20started%20from%20the%20intake%20form*&created_at=gte."+new Date(Date.now()-3600000).toISOString()+"&limit=20");
+  if(recent.length>=10)return reply({error:"Too many requests right now — please call (678) 462-8061."},429);
   const slug=slugify(business+"-"+address.split(",")[0])+"-"+Date.now().toString(36).slice(-4);
   const [job]=await write("awl_jobs","POST",{slug,name:business,business,address,client_name:client,client_phone:phone,client_email:email,what_they_want:want,sign_kind:kind,owner_now:"Claude",next_action:"Claude: build the card, name it Business · Jurisdiction, run the study",fill_out:defaultFillOut({business,address,client,phone,email,want}),todo:[{who:"Claude",text:"score the intake, find the jurisdiction, start the study",done:false}]});
   await seedStages(job.id);
@@ -87,7 +90,9 @@ Deno.serve(async (req:Request)=>{
   if(action==="list"){
    const jobs=await read("awl_jobs?select=id,slug,name,business,jurisdiction,address,client_name,status,stage_no,stage_name,owner_now,next_action,permit_status,files_pending,total_cost,installer_price,deposit_amount,deposit_paid,balance_paid_on,install_date,updated_at&order=updated_at.desc&limit=500");
    const stages=await read("awl_job_stages?select=job_id,stage_no,name,score,total,na&order=stage_no.asc&limit=5000");
-   for(const j of jobs)j.stages=stages.filter((s:any)=>s.job_id===j.id);
+   const unread=await read("awl_messages?select=job_id&direction=eq.in&is_read=eq.false&job_id=not.is.null&limit=2000");
+   const un:Record<string,number>={};for(const m of unread)un[m.job_id]=(un[m.job_id]||0)+1;
+   for(const j of jobs){j.stages=stages.filter((s:any)=>s.job_id===j.id);j.unread=un[j.id]||0;}
    return reply({jobs,now:new Date().toISOString()});
   }
   if(action==="get"){
