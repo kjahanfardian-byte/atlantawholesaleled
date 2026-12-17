@@ -310,8 +310,8 @@ async function chatLoad(seed){
  if(CH.draftProp){const p=CH.draftProp;CH.draftProp=null;$cmsgs.replaceChildren(addMsg('system','Draft ready. Edit anything below, then Send — it goes out from patrick@atlantawholesaleled.com. Or tell me what to change.'));showProposal(p);return;}
  if(CH.blank){$cmsgs.replaceChildren(addMsg('system','New email — fill it in below, or tell me what to write and I\u2019ll draft it.'));showProposal({summary:'Blank email',email:{to:CH.blank.to||'',subject:CH.blank.subject||'',body:CH.blank.body||''}});CH.blank=null;return;}
  $cmsgs.replaceChildren(addMsg('system','Loading…'));$cprop.hidden=true;
- try{if(seed){CH.seed='';$cmsgs.replaceChildren();await chatSend(seed,false,true);return;}
-  const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:''});
+ try{const r=await ai({...aiTarget(),task_index:CH.index,task_key:CH.key,provider:CH.provider,text:'',peek:!!seed});
+  if(seed){CH.seed='';if(r.messages&&r.messages.length&&!CH.thread){renderMsgs(r.messages,r.provider==='chatgpt'?'ChatGPT':'Claude');return;}$cmsgs.replaceChildren();await chatSend(seed,false,true);return;}
   if(r.messages&&r.messages.length){renderMsgs(r.messages,r.provider==='chatgpt'?'ChatGPT':'Claude');}
   else if(CH.key==='free'){$cmsgs.replaceChildren(addMsg('system','Ask anything about this job. Use ⌖ Select to click parts of the card (a Fill-out row, a checklist line, a file, a finding) and your question or change applies to them. Changes come back as a proposal you approve.'));}
   else{$cmsgs.replaceChildren();await chatSend(seed||'',false);}

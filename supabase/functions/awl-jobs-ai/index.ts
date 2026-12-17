@@ -197,7 +197,7 @@ Deno.serve(async (req:Request)=>{
   const mk=userText.match(/^@must:([a-z_]+)$/);if(mk){const pr=PROMPTS[mk[1]];if(!pr)return reply({error:"Unknown prompt "+mk[1]},400);userText=pr.text;}
   const images:string[]=Array.isArray(data.images)&&job?data.images.filter((p:any)=>typeof p==="string"&&p.startsWith(id+"/")&&/\.(png|jpe?g|webp|gif)$/i.test(p)).slice(0,6):[];
   const withUrls=async(list:any[])=>{const outL=[];for(const m of list){if(m.images&&m.images.length){const urls=[];for(const p of m.images)urls.push(await signUrl(p));outL.push({...m,image_urls:urls});}else outL.push(m);}return outL;};
-  if(!userText&&!images.length&&(history.length||taskKey==="free"))return reply({messages:await withUrls(history),provider});
+  if(!userText&&!images.length&&(history.length||taskKey==="free"||data.peek===true))return reply({messages:await withUrls(history),provider});
   const opener=`TASK (index ${idx}): ${task?(task.who?task.who+": ":"")+task.text:job?"(free-form)":"(mail thread — assess, reply, create or link a job)"}\n${job?"JOB CONTEXT":"MAIL CONTEXT"}: ${JSON.stringify(context)}`;
   const msgs=[...history,{role:"user",content:userText||(images.length?"Here are photos for this job. Look at them and tell me what you see; file what's useful.":task&&/claude|grok/i.test(task.who||"")?"Do this task now. Ask me only what the site can answer; otherwise propose.":"Let's do this line. Tell me what you need from me, or propose if you already have enough."),...(images.length?{images}:{})}];
   // build provider messages (text + images)
