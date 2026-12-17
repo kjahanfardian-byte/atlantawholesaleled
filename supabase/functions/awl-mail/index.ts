@@ -30,7 +30,8 @@ Deno.serve(async (req:Request)=>{
  if(!authed){try{const token=data.token;if(typeof token!=="string"||!/^([\w-]{10,1500})\.([\w-]{43})$/.test(token))return unauth();const [p,s]=token.split(".");const identity=JSON.parse(new TextDecoder().decode(bytes(p)));if(typeof identity.email!=="string"||!Number.isFinite(identity.exp)||identity.exp<=Date.now())return unauth();if(!settings.session_secret||!settings.admin_email||identity.email.toLowerCase()!==settings.admin_email.toLowerCase())return unauth();const k=await crypto.subtle.importKey("raw",enc.encode(settings.session_secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);if(!await crypto.subtle.verify("HMAC",k,bytes(s),enc.encode(p)))return unauth();}catch{return unauth();}}
  const action=String(data.action||"threads");
  try{
-  const cols="id,direction,from_email,to_email,cc_email,subject,text_body,html_body,message_id,in_reply_to,references_header,status,is_read,created_at,job_id,source,archived,attachments,prospect_id";
+  // html bodies (up to 300 KB each) are only fetched for the one thread being read, never for the list
+  const cols="id,direction,from_email,to_email,cc_email,subject,text_body,message_id,in_reply_to,references_header,status,is_read,created_at,job_id,source,archived,attachments,prospect_id";
   const loadAll=async()=>{
    const rows=await read("awl_messages?select="+cols+"&order=created_at.desc&limit=1500");
    const jobs=await read("awl_jobs?select=id,slug,name,business,address,client_email,client_name&limit=500");
@@ -59,7 +60,7 @@ Deno.serve(async (req:Request)=>{
     ms.sort((a,b)=>a.created_at<b.created_at?-1:1);const last=ms[ms.length-1];const first=ms[0];
     const people=[...new Set(ms.flatMap((m:any)=>[addr(m.from_email),addr(m.to_email)]).filter(e=>e&&!ours(e)))];
     const jobId=ms.map((m:any)=>m.job_id).find(Boolean)||null;
-    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||String(last.html_body||"").replace(/<style[\s\S]*?<\/style>/gi,"")).replace(/<[^>]+>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim().slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),ids:ms.map((m:any)=>m.id)};
+    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||"").replace(/<[^>]+>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim().slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),ids:ms.map((m:any)=>m.id)};
    });
    threads.sort((a,b)=>a.last_at<b.last_at?1:-1);
    return threads;
@@ -79,6 +80,7 @@ Deno.serve(async (req:Request)=>{
   if(action==="thread"){
    if(!uuid.test(String(data.key||"")))return reply({error:"key"},400);
    const {t,rows}=await threadIds(data.key);const set=new Set(t.ids);
+   const htmlRows=await read("awl_messages?select=id,html_body&id=in.("+t.ids.join(",")+")");const htmlById=new Map(htmlRows.map((r:any)=>[r.id,r.html_body]));for(const m of rows)if(set.has(m.id))m.html_body=htmlById.get(m.id)||null;
    const msgs=rows.filter((m:any)=>set.has(m.id)).sort((a:any,b:any)=>a.created_at<b.created_at?-1:1).map((m:any)=>({id:m.id,direction:m.direction,from_email:m.from_email,to_email:m.to_email,cc_email:m.cc_email,subject:m.subject,text_body:m.text_body,html_body:m.html_body?String(m.html_body).slice(0,200000):null,created_at:m.created_at,is_read:m.is_read,status:m.status,job_id:m.job_id,source:m.source,attachments:m.attachments||[]}));
    const unread=t.ids.filter((id:string)=>{const m=rows.find((x:any)=>x.id===id);return m&&m.direction==="in"&&!m.is_read;});
    if(unread.length&&data.mark_read!==false)await write("awl_messages?id=in.("+unread.join(",")+")","PATCH",{is_read:true});
