@@ -319,7 +319,7 @@ async function chatLoad(seed){
 }
 function renderMsgs(list,who){
  $cmsgs.replaceChildren();let last=null;
- for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line|A [a-z ]+ was just added to this job|@must:)/.test(m.content))continue;let text=m.content;if(m.role==='user'&&/^SELECTED \(what I am talking about\):/.test(text)){const q=text.split(/\n\nQUESTION: /)[1]||'';const n=(text.match(/^\d+\. /gm)||[]).length;text='['+n+' selected] '+q;}const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text||(m.image_urls&&m.image_urls.length))addMsg(m.role,text,who,m.image_urls);}
+ for(const m of list){if(m.role==='user'&&/^(Do this task now|Let's do this line|A [a-z ]+ was just added to this job|@must:|FEASIBILITY STUDY —|COUNTY CODE-QUESTION EMAIL|DESIGN PAMPHLET —|QUOTE EMAIL to|LANDLORD AUTHORIZATION\.|BUSINESS LICENSE REQUEST|PERMIT PACKAGE\.|PERMIT FOLLOW-UP\.|SPEC SHEET for)/.test(m.content))continue;let text=m.content;if(m.role==='user'&&/^SELECTED \(what I am talking about\):/.test(text)){const q=text.split(/\n\nQUESTION: /)[1]||'';const n=(text.match(/^\d+\. /gm)||[]).length;text='['+n+' selected] '+q;}const pm=text.match(/<<<PROPOSAL\s*([\s\S]*?)\s*PROPOSAL>>>/);if(pm){text=text.replace(pm[0],'').trim();try{last=JSON.parse(pm[1]);}catch{last=null;}}if(text||(m.image_urls&&m.image_urls.length))addMsg(m.role,text,who,m.image_urls);}
  if(last)showProposal(last);else $cprop.hidden=true;
 }
 async function chatSend(text,reset,quiet){
