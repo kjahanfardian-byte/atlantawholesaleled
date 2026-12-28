@@ -24,6 +24,8 @@ Deno.serve(async (req:Request)=>{
  const sb=(path:string,init:RequestInit={})=>fetch(base+"/rest/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json",...(init.headers||{})},cache:"no-store"});
  const read=async(path:string)=>{const r=await sb(path);if(!r.ok)throw Error("read "+path+" "+r.status);return r.json();};
  const write=async(path:string,method:string,payload:unknown,prefer="return=minimal")=>{const r=await sb(path,{method,body:JSON.stringify(payload),headers:{Prefer:prefer}});if(!r.ok)throw Error("write "+path+" "+r.status+" "+await r.text());return prefer.includes("representation")?r.json():null;};
+ const store=(path:string,init:RequestInit={})=>fetch(base+"/storage/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,...(init.headers||{})}});
+ const bucket="awl-job-files";const types:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",heic:"image/heic",pdf:"application/pdf",zip:"application/zip",svg:"image/svg+xml"};
  const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key,resend_api_key,from_email,reply_to)")).map((r:{key:string,value:string})=>[r.key,r.value]));
  let authed=false;const key=req.headers.get("x-awl-key")||data.key;
  if(typeof key==="string"&&settings.jobs_api_key&&key===settings.jobs_api_key)authed=true;
@@ -96,19 +98,35 @@ Deno.serve(async (req:Request)=>{
    if(action==="link_job"&&data.job_id)await write("awl_job_events","POST",{job_id:data.job_id,text:"Email thread linked: "+t.subject});
    return reply({ok:true});
   }
+  if(action==="upload"){
+   // attachment for an email with no job: signed upload under mail/<id>/<name> in the job-files bucket
+   const name=String(data.name||"").replace(/[^\w.() -]+/g,"_").slice(0,200);const ext=name.split(".").pop()?.toLowerCase()||"";const type=types[ext];
+   if(!name||!type)return reply({error:"Unsupported file"},400);
+   const path="mail/"+crypto.randomUUID()+"/"+name;
+   const r=await store("object/upload/sign/"+bucket+"/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+   if(!r.ok)throw Error("sign upload "+r.status);const {url}=await r.json();
+   return reply({ok:true,path,type,put:base+"/storage/v1"+url});
+  }
   if(action==="send"){
-   const to=String(data.to||"").split(/[,;\s]+/).map(addr).filter(Boolean);const cc=String(data.cc||"").split(/[,;\s]+/).map(addr).filter(Boolean);
+   const to=String(data.to||"").split(/[,;\s]+/).map(addr).filter(Boolean);const cc=String(data.cc||"").split(/[,;\s]+/).map(addr).filter(Boolean);const bcc=String(data.bcc||"").split(/[,;\s]+/).map(addr).filter(Boolean);
+   // attachments: files already in the job-files bucket (a job's folder or mail/…), fetched server-side and sent base64; 25 MB total
+   const attIn:any[]=Array.isArray(data.attachments)?data.attachments.slice(0,15):[];const attachments:any[]=[];const attMeta:any[]=[];let total=0;
+   for(const a of attIn){const path=String(a?.path||"");if(!/^(mail\/[\w-]+\/|[a-f0-9-]{36}\/[a-z_]+\/)[^\s]+$/.test(path))return reply({error:"Bad attachment path"},400);
+    const r=await store("object/"+bucket+"/"+path);if(!r.ok)return reply({error:"Attachment not found: "+(a.name||path)},400);
+    const buf=new Uint8Array(await r.arrayBuffer());total+=buf.length;if(total>25*1048576)return reply({error:"Attachments total more than 25 MB"},413);
+    let b64="";for(let i=0;i<buf.length;i+=0x8000)b64+=String.fromCharCode(...buf.subarray(i,i+0x8000));
+    const filename=String(a.name||path.split("/").pop()||"file").slice(0,200);attachments.push({filename,content:btoa(b64)});attMeta.push({name:filename,path,size:buf.length});}
    const subject=String(data.subject||"").trim(),text=String(data.body||"").trim();
-   if(!to.length||to.some(e=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))||!subject||!text)return reply({error:"Needs valid to, a subject and a body"},400);
+   if(!to.length||[...to,...cc,...bcc].some(e=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))||!text)return reply({error:"Needs a valid recipient and a body"},400);
    if(!settings.resend_api_key||!settings.from_email)return reply({error:"Sending is not set up (resend_api_key / from_email)"},503);
    let headers:Record<string,string>|undefined;let orig:any=null;
    if(uuid.test(String(data.in_reply_to||""))){[orig]=await read("awl_messages?select=id,message_id,references_header,job_id&id=eq."+data.in_reply_to);if(orig?.message_id){const mid=orig.message_id.startsWith("<")?orig.message_id:"<"+orig.message_id+">";headers={"In-Reply-To":mid,"References":((orig.references_header||"")+" "+mid).trim()};}}
-   const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to,...(cc.length?{cc}:{}),reply_to:settings.reply_to||settings.from_email,subject,text,...(headers?{headers}:{})})});
+   const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+settings.resend_api_key,"Content-Type":"application/json"},body:JSON.stringify({from:settings.from_email,to,...(cc.length?{cc}:{}),...(bcc.length?{bcc}:{}),reply_to:settings.reply_to||settings.from_email,subject:subject||"(no subject)",text,...(headers?{headers}:{}),...(attachments.length?{attachments}:{})})});
    const out=await r.json().catch(()=>({}));if(!r.ok)return reply({error:out?.message||"Resend error "+r.status},502);
    const jobId=uuid.test(String(data.job_id||""))?data.job_id:(orig?.job_id||null);
-   await write("awl_messages","POST",{job_id:jobId,direction:"out",from_email:settings.from_email,to_email:to.join(", "),cc_email:cc.join(", ")||null,subject,text_body:text,resend_id:out.id,status:"sent",status_at:new Date().toISOString(),is_read:true,in_reply_to:headers?.["In-Reply-To"]||null,references_header:headers?.["References"]||null});
+   await write("awl_messages","POST",{job_id:jobId,direction:"out",from_email:settings.from_email,to_email:to.join(", "),cc_email:[...cc,...bcc.map(b=>"bcc:"+b)].join(", ")||null,subject:subject||"(no subject)",text_body:text,resend_id:out.id,status:"sent",status_at:new Date().toISOString(),is_read:true,in_reply_to:headers?.["In-Reply-To"]||null,references_header:headers?.["References"]||null,attachments:attMeta.length?attMeta:null});
    if(orig&&jobId&&!orig.job_id)await write("awl_messages?id=eq."+orig.id,"PATCH",{job_id:jobId});
-   if(jobId)await write("awl_job_events","POST",{job_id:jobId,text:(orig?"Replied to ":"Email sent to ")+to.join(", ")+": "+subject});
+   if(jobId)await write("awl_job_events","POST",{job_id:jobId,text:(orig?"Replied to ":"Email sent to ")+to.join(", ")+": "+(subject||"(no subject)")+(attMeta.length?" · "+attMeta.length+" attachment"+(attMeta.length>1?"s":"")+" ("+attMeta.map(a=>a.name).join(", ").slice(0,200)+")":"")});
    return reply({ok:true,id:out.id});
   }
   return reply({error:"Unknown action"},400);

@@ -267,7 +267,7 @@ function imageWrap(url,name,extra){
 const $chat=$('chat'), $cmsgs=$('cmsgs'), $cprop=$('cprop'), $cinput=$('cinput'), $ctitle=$('ctitle');
 let CH={job:null,thread:null,items:null,index:null,key:null,provider:localStorage.getItem('awl_ai_provider')||'claude',proposal:null,replyTo:null,blank:null};
 const aiTarget=()=>({id:CH.job?CH.job.id:undefined,thread_key:CH.thread||undefined});
-function closeChat(){if(typeof setSelMode==='function')setSelMode(false);CH.sel=[];if(typeof renderSel==='function')renderSel();$chat.classList.remove('on');$chat.classList.remove('min');if(typeof $cfab!=='undefined')$cfab.hidden=true;$panel.classList.remove('with-chat');document.querySelector('main').classList.remove('with-chat');CH.job=null;CH.thread=null;}
+function closeChat(){if(CP.open)$cw.classList.remove('shift');if(typeof setSelMode==='function')setSelMode(false);CH.sel=[];if(typeof renderSel==='function')renderSel();$chat.classList.remove('on');$chat.classList.remove('min');if(typeof $cfab!=='undefined')$cfab.hidden=true;$panel.classList.remove('with-chat');document.querySelector('main').classList.remove('with-chat');CH.job=null;CH.thread=null;}
 $('cclose').addEventListener('click',()=>{if(narrow()&&CH.job){minChat();return;}closeChat();});
 $('pclaude').addEventListener('click',()=>setProvider('claude'));$('pgpt').addEventListener('click',()=>setProvider('chatgpt'));
 $('creset').addEventListener('click',()=>{if(!CH.job&&!CH.thread)return;if(!window.confirm('Start this chat over?'))return;chatSend('',true);});
@@ -291,8 +291,9 @@ async function regenFile(f){const j=CUR;if(!j)return;const before=(j.files||[]).
 
 function renderPending(){$cpend.replaceChildren();for(const p of CH.pending){const d=el('div',null,'p');const img=el('img');img.src=p.local;d.append(img);const x=el('span','✕','x');x.addEventListener('click',()=>{CH.pending=CH.pending.filter(q=>q!==p);renderPending();});d.append(x);$cpend.append(d);}}
 async function attachImages(files){
- const list=[...files].filter(f=>f&&f.type&&f.type.startsWith('image/'));if(!list.length)return;
- if(!CH.job){addMsg('system','Open a job (not just a mail thread) to attach photos — they file on the card.');return;}
+ if(CP.open){await addComposeFiles(files);const n=[...(files||[])].length;if(n)addMsg('system',n+' file'+(n>1?'s':'')+' attached to the email'+(CP.job?' and filed on the job':'')+'.');return;}
+ const list=[...files].filter(f=>f&&f.type&&f.type.startsWith('image/'));if(!list.length){addMsg('system','Drop photos here to show them to the AI, or open an email (Compose / Reply) and drop files there to attach them.');return;}
+ if(!CH.job){addMsg('system','Open a job (not just a mail thread) to attach photos — they file on the card. To attach files to an email, use Compose and drop them in the email window.');return;}
  for(const f of list){const named=f.name&&f.name!=='image.png'?f:new File([f],'pasted-'+new Date().toISOString().replace(/[:.]/g,'-')+'.'+(f.type.split('/')[1]||'png'),{type:f.type});const w=addMsg('system','Uploading '+named.name+'…');try{const path=await uploadFile(CH.job,named,'before',null,{event:'Before photo added from chat: '+named.name});CH.pending.push({path,local:URL.createObjectURL(named),name:named.name});w.remove();renderPending();}catch(e){w.textContent=e.message;}}
 }
 $chat.addEventListener('paste',e=>{const items=[...(e.clipboardData?.items||[])].filter(i=>i.kind==='file'&&i.type.startsWith('image/'));if(!items.length)return;e.preventDefault();attachImages(items.map(i=>i.getAsFile()));});
@@ -300,6 +301,69 @@ let cdepth=0;$chat.addEventListener('dragenter',e=>{e.preventDefault();cdepth++;
 function openDraft(j,items,i){const it=items[i];const d=it.draft||{};CH.replyTo=null;CH.draftProp={summary:'Sends from patrick@atlantawholesaleled.com; the line gets ticked and the send is logged.',email:{to:d.to||'',subject:d.subject||'',body:d.body||''},todo_done:[i],event:d.event||('Email sent: '+(d.subject||it.text).slice(0,120))};openChat(j,items,i,'todo-'+i,'Email · '+it.text.slice(0,60));}
 const narrow=()=>window.matchMedia('(max-width:900px)').matches;const $cfab=el('button','✦ Ask AI','cfab');$cfab.type='button';$cfab.hidden=true;document.body.append($cfab);$cfab.addEventListener('click',()=>{$chat.classList.remove('min');$cfab.hidden=true;$cinput.focus();});
 function minChat(){$chat.classList.add('min');$cfab.hidden=false;}
+
+/* ---------------- COMPOSE: Gmail-style email window with attachments ---------------- */
+const SIG='Patrick Patel\nAtlanta Wholesale LED\n(678) 462-8061\npatrick@atlantawholesaleled.com';
+const CP={open:false,atts:[],replyTo:null,job:null,threadKey:null,after:null,els:null};
+const $cw=el('div',null,'compose');$cw.hidden=true;document.body.append($cw);
+const fmtSize=n=>n>1048576?(n/1048576).toFixed(1)+' MB':n>1024?Math.round(n/1024)+' KB':n+' B';
+function guessKind(f){const n=(f.name||'').toLowerCase();const img=/^image\//.test(f.type||'')||/\.(png|jpe?g|webp|gif|heic)$/.test(n);const pdf=/\.pdf$/.test(n)||f.type==='application/pdf';
+ if(/\.(svg|ai|eps)$/.test(n))return 'vector';if(/sealed|approved[_ -]?permit/.test(n))return 'sealed';if(/permit/.test(n))return 'permit_package';if(/licen[sc]e|occupational|tax[_ -]?cert/.test(n))return 'license';if(/landlord|authori[sz]ation|owner[_ -]?letter/.test(n))return 'landlord';if(/spec/.test(n))return 'spec';if(/plat|site[_ -]?plan|survey/.test(n)&&pdf)return 'siteplan';
+ if(pdf&&/pamphlet|proposal|design|render|quote|estimate/.test(n))return 'pamphlet';if(img&&/render|mockup|mock-up|concept|design/.test(n))return 'render';if(img&&/after|installed|final/.test(n))return 'after';if(img&&/measure|tape|dimension|_\d+x\d+/.test(n))return 'measure';if(img)return 'before';return 'other';}
+function openCompose(o={}){
+ CP.open=true;CP.atts=[];CP.replyTo=o.replyTo||null;CP.job=o.job||null;CP.threadKey=o.threadKey||null;CP.after=o.after||null;
+ $cw.replaceChildren();$cw.hidden=false;$cw.classList.toggle('shift',$chat.classList.contains('on')&&!$chat.classList.contains('min'));
+ const head=el('div',null,'ch');head.append(el('b',o.title||(CP.replyTo?CP.replyTo.subject||'Reply':'New message')));
+ const ai=el('button','✦ Draft with Claude','ghost sm');ai.type='button';ai.title='Open the AI beside this window; its draft fills the fields';
+ const mn=el('button','–','ghost sm');mn.type='button';mn.title='Minimize';const x=el('button','✕','ghost sm');x.type='button';x.title='Close (keeps nothing)';
+ const hb=el('div',null,'hb');hb.append(ai,mn,x);head.append(hb);$cw.append(head);
+ const body=el('div',null,'cb');
+ const line=(lab,val,ph)=>{const l=el('label');l.append(el('span',lab));const i=el('input');i.value=val||'';i.placeholder=ph||'';l.append(i);return [l,i];};
+ const [lTo,to]=line('To',o.to,'name@example.com, another@…');const ccbtn=el('a','Cc / Bcc','cclink');ccbtn.href='#';lTo.append(ccbtn);
+ const [lCc,cc]=line('Cc',o.cc,'');const [lBcc,bcc]=line('Bcc',o.bcc,'');lCc.hidden=!o.cc;lBcc.hidden=!o.bcc;ccbtn.addEventListener('click',e=>{e.preventDefault();lCc.hidden=false;lBcc.hidden=false;ccbtn.remove();cc.focus();});
+ const [lSub,sub]=line('Subject',o.subject,'');
+ const ta=el('textarea');ta.value=o.body!=null&&o.body!==''?o.body:(o.noSig?'':'\n\n'+SIG);ta.placeholder='Write here, or ✦ Draft with Claude…';if(!o.body&&!o.noSig)setTimeout(()=>{ta.focus();ta.setSelectionRange(0,0);},50);
+ const atts=el('div',null,'atts');const from=el('div','From: Atlanta Wholesale LED <patrick@atlantawholesaleled.com>'+(CP.job?' · filed on '+(CP.job.name||'this job'):''),'hint');
+ body.append(from,lTo,lCc,lBcc,lSub,ta,atts);$cw.append(body);
+ const foot=el('div',null,'cf');const send=el('button','Send','primary');send.type='button';const clip=el('button','📎 Attach','ghost');clip.type='button';const fi=el('input');fi.type='file';fi.multiple=true;fi.hidden=true;fi.accept='.png,.jpg,.jpeg,.webp,.gif,.heic,.pdf,.zip,.svg';
+ const fromJob=el('button','Attach from job','ghost');fromJob.type='button';fromJob.hidden=!CP.job;const msg=el('span',null,'hint');const trash=el('button','🗑','ghost sm');trash.type='button';trash.title='Discard';trash.style.marginLeft='auto';
+ foot.append(send,clip,fromJob,fi,msg,trash);$cw.append(foot);
+ CP.els={to,cc,bcc,sub,ta,atts,msg,send};renderAtts();
+ clip.addEventListener('click',()=>fi.click());fi.addEventListener('change',()=>{addComposeFiles(fi.files);fi.value='';});
+ fromJob.addEventListener('click',()=>pickJobFiles());
+ ai.addEventListener('click',()=>{const j=CP.job;const key=CP.replyTo&&CP.replyTo.id?'reply-'+CP.replyTo.id:'compose-'+Date.now().toString(36);CH.replyTo=CP.replyTo?{id:CP.replyTo.id,to:to.value,subject:sub.value,cc:cc.value}:null;const have=[to.value&&'to '+to.value,sub.value&&'subject "'+sub.value+'"'].filter(Boolean).join(', ');openChat(j,null,null,key,'Draft: '+(sub.value||'new email'),'Draft this email for Patrick'+(have?' ('+have+')':'')+'. Ask me what it should say if the card and thread do not tell you; put the result in the proposal email.',CP.threadKey);$cw.classList.add('shift');});
+ mn.addEventListener('click',()=>{$cw.classList.toggle('min');mn.textContent=$cw.classList.contains('min')?'▢':'–';});
+ x.addEventListener('click',()=>closeCompose());trash.addEventListener('click',()=>{if(CP.atts.length||ta.value.replace(SIG,'').trim()){if(!confirm('Discard this email?'))return;}closeCompose();});
+ send.addEventListener('click',async()=>{const tos=to.value.trim();if(!tos){msg.textContent='Add a recipient.';to.focus();return;}if(!sub.value.trim()&&!confirm('Send without a subject?'))return;send.disabled=true;msg.textContent='Sending…';
+  try{const r=await mailApi('send',{to:tos,cc:cc.value.trim(),bcc:bcc.value.trim(),subject:sub.value.trim(),body:ta.value,in_reply_to:CP.replyTo&&CP.replyTo.id||undefined,job_id:CP.job?CP.job.id:undefined,attachments:CP.atts.map(a=>({path:a.path,name:a.name}))});
+   if(CP.after){const rest={...CP.after};delete rest.email;if(Object.keys(rest.fields||{}).length||rest.event||rest.todo_done||rest.todo_add||rest.stages||rest.create_job||rest.link_job){try{await call(AI,'apply',{...(CP.job?{id:CP.job.id}:{}),...(CP.threadKey?{thread_key:CP.threadKey}:{}),proposal:{...rest,event:rest.event||''},provider:CH.provider});}catch(e){console.warn(e);}}}
+   msg.textContent='Sent ✓';if($chat.classList.contains('on'))addMsg('system','Sent to '+tos+(CP.atts.length?' with '+CP.atts.length+' attachment'+(CP.atts.length>1?'s':''):'')+'.');
+   if(CP.job&&CUR&&CUR.id===CP.job.id)await refresh();if(MS.on)await mailRefresh();setTimeout(closeCompose,600);
+  }catch(e){msg.textContent=e.message;send.disabled=false;}});
+ let depth=0;$cw.addEventListener('dragenter',e=>{e.preventDefault();depth++;$cw.classList.add('over');});$cw.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';});$cw.addEventListener('dragleave',()=>{depth=Math.max(0,depth-1);if(!depth)$cw.classList.remove('over');});$cw.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();depth=0;$cw.classList.remove('over');addComposeFiles(e.dataTransfer.files);});
+ $cw.addEventListener('paste',e=>{const items=[...(e.clipboardData?.items||[])].filter(i=>i.kind==='file');if(!items.length)return;e.preventDefault();addComposeFiles(items.map(i=>i.getAsFile()));});
+ if(o.focusTo)setTimeout(()=>to.focus(),50);
+}
+function closeCompose(){CP.open=false;CP.atts=[];CP.after=null;$cw.hidden=true;$cw.classList.remove('min','shift');}
+function renderAtts(){if(!CP.els)return;const a=CP.els.atts;a.replaceChildren();for(const f of CP.atts){const c=el('span',null,'chip');c.append(el('b',f.name));c.append(el('small',' '+(f.size?fmtSize(f.size):'')+(f.kind?' · '+f.kind.replace('_',' '):'')));const x=el('a','✕','x');x.href='#';x.addEventListener('click',e=>{e.preventDefault();CP.atts=CP.atts.filter(q=>q!==f);renderAtts();});c.append(x);a.append(c);}const tot=CP.atts.reduce((n,f)=>n+(f.size||0),0);if(tot>25*1048576){CP.els.msg.textContent='Attachments over 25 MB — remove one.';CP.els.send.disabled=true;}else{CP.els.send.disabled=false;if(/25 MB/.test(CP.els.msg.textContent))CP.els.msg.textContent='';}}
+async function addComposeFiles(files){
+ const list=[...(files||[])].filter(f=>f&&/\.(png|jpe?g|webp|gif|heic|pdf|zip|svg)$/i.test(f.name));if(!list.length){if(CP.els)CP.els.msg.textContent='Photos, PDFs, SVG or ZIP only.';return;}
+ for(const f of list){if(CP.els)CP.els.msg.textContent='Uploading '+f.name+'…';try{let path,kind=null;
+   if(CP.job){kind=guessKind(f);path=await uploadFile(CP.job,f,kind,null,{event:'Attached to an email and filed as '+kind.replace('_',' ')+': '+f.name});}
+   else{const s=await mailApi('upload',{name:f.name});const put=await fetch(s.put,{method:'PUT',body:f,headers:{'Content-Type':s.type,'x-upsert':'false'}});if(!put.ok)throw Error('Upload failed ('+put.status+')');path=s.path;}
+   CP.atts.push({path,name:f.name,size:f.size,kind});renderAtts();if(CP.els)CP.els.msg.textContent='';}catch(e){if(CP.els)CP.els.msg.textContent=e.message;}}
+ if(CP.job&&CUR&&CUR.id===CP.job.id)refresh().catch(()=>{});
+}
+async function pickJobFiles(){
+ if(!CP.job)return;let files=(CUR&&CUR.id===CP.job.id&&CUR.files)||null;if(!files){try{const d=await api('get',{id:CP.job.id});files=d.job.files||[];}catch(e){CP.els.msg.textContent=e.message;return;}}
+ if(!files.length){CP.els.msg.textContent='No files on this job yet.';return;}
+ const pick=el('div',null,'pick');pick.append(el('div','Attach from '+(CP.job.name||'job'),'hint'));
+ const order=['pamphlet','render','spec','permit_package','sealed','landlord','license','siteplan','vector','measure','before','after','zone','other'];
+ for(const k of order){const fs=files.filter(f=>f.kind===k);if(!fs.length)continue;pick.append(el('div',kindLabel(k),'grp'));for(const f of fs){const l=el('label');const cb=el('input');cb.type='checkbox';cb.checked=CP.atts.some(a=>a.path===f.path);cb.addEventListener('change',()=>{if(cb.checked){if(!CP.atts.some(a=>a.path===f.path))CP.atts.push({path:f.path,name:f.name,size:f.size,kind:f.kind});}else CP.atts=CP.atts.filter(a=>a.path!==f.path);renderAtts();});l.append(cb,document.createTextNode(' '+f.name+(f.size?' · '+fmtSize(f.size):'')));pick.append(l);}}
+ const done=el('button','Done','primary sm');done.type='button';done.addEventListener('click',()=>pick.remove());pick.append(done);
+ const old=$cw.querySelector('.pick');if(old)old.remove();$cw.querySelector('.cb').append(pick);
+}
+function kindLabel(k){return ({before:'Before photos',measure:'Measurement photos',render:'Renders',zone:'Zone markups',pamphlet:'Pamphlet',permit_package:'Permit package',landlord:'Landlord letter',sealed:'Sealed permit',spec:'Spec sheet',vector:'Vector package',license:'Business license',siteplan:'Site plan',after:'After photos',other:'Files'})[k]||'Files';}
 function openChat(j,items,index,key,title,seed,thread){
  CH={...CH,job:j,thread:thread||null,items,index,key,proposal:null,pending:[]};renderPending();$ctitle.textContent=title;
  $chat.classList.add('on');if(narrow()&&key==='free')minChat();else{$chat.classList.remove('min');$cfab.hidden=true;}if(j)$panel.classList.add('with-chat');document.querySelector('main').classList.add('with-chat');$cprop.hidden=true;$cmsgs.replaceChildren();
@@ -333,7 +397,11 @@ $('csend').addEventListener('click',()=>chatSend());$cinput.addEventListener('ke
 function showProposal(p){
  CH.proposal=p;$cprop.hidden=false;$cprop.replaceChildren();
  $cprop.append(el('h4',p.email?'Email draft — send it?':p.create_job?'Good? Create this job:':'Good? This is what gets filed:'),el('div',p.summary||'(no summary)','sum'));
- if(p.email){const em=el('div',null,'em');const to=el('input');to.value=p.email.to||(CH.replyTo&&CH.replyTo.to)||CH.job.client_email||'';const sub=el('input');sub.value=p.email.subject||(CH.replyTo&&CH.replyTo.subject)||'';const body=el('textarea');body.value=p.email.body||'';const l1=el('label','To'),l2=el('label','Subject'),l3=el('label','Message');l1.append(to);l2.append(sub);l3.append(body);em.append(el('div','From: Atlanta Wholesale LED <patrick@atlantawholesaleled.com>','hint'),l1,l2,l3);$cprop.append(em);
+ if(p.email){const to0=p.email.to||(CH.replyTo&&CH.replyTo.to)||(CH.job&&CH.job.client_email)||'';const sub0=p.email.subject||(CH.replyTo&&CH.replyTo.subject)||'';
+  if(CP.open&&CP.els){if(to0&&!CP.els.to.value.trim())CP.els.to.value=to0;if(sub0)CP.els.sub.value=sub0;const cur=CP.els.ta.value;const keepSig=cur.includes(SIG)&&!(p.email.body||'').includes('Patrick Patel');CP.els.ta.value=(p.email.body||'')+(keepSig?'\n\n'+SIG:'');const rest={...p};delete rest.email;CP.after=rest;CP.els.msg.textContent='Draft from '+(CH.provider==='chatgpt'?'ChatGPT':'Claude')+' placed — edit, attach, Send.';$cprop.replaceChildren(el('div','Draft placed in the email window. Edit it there and press Send, or tell me what to change.','sum'));return;}
+  const rest={...p};delete rest.email;openCompose({to:to0,cc:(CH.replyTo&&CH.replyTo.cc)||'',subject:sub0,body:p.email.body||'',replyTo:CH.replyTo&&CH.replyTo.id?{id:CH.replyTo.id,subject:sub0}:null,job:CH.job||null,threadKey:CH.thread||null,after:rest,title:sub0||'Email draft'});$cw.classList.add('shift');
+  $cprop.replaceChildren(el('div','Draft placed in the email window. Edit it there and press Send, or tell me what to change.','sum'));return;}
+ if(false){const em=el('div',null,'em');const to=el('input');to.value=p.email.to||(CH.replyTo&&CH.replyTo.to)||CH.job.client_email||'';const sub=el('input');sub.value=p.email.subject||(CH.replyTo&&CH.replyTo.subject)||'';const body=el('textarea');body.value=p.email.body||'';const l1=el('label','To'),l2=el('label','Subject'),l3=el('label','Message');l1.append(to);l2.append(sub);l3.append(body);em.append(el('div','From: Atlanta Wholesale LED <patrick@atlantawholesaleled.com>','hint'),l1,l2,l3);$cprop.append(em);
   const row=el('div',null,'row');row.style.marginTop='10px';const send=el('button','Send email','primary');send.type='button';const no=el('button','No — change it','ghost');no.type='button';const msg=el('span',null,'hint');row.append(send,no,msg);$cprop.append(row);
   send.addEventListener('click',async()=>{send.disabled=true;msg.textContent='Sending…';try{
    if(CH.thread||!CH.job)await mailApi('send',{to:to.value.trim(),cc:(CH.replyTo&&CH.replyTo.cc)||'',subject:sub.value.trim(),body:body.value,in_reply_to:CH.replyTo?CH.replyTo.id:undefined,job_id:CH.job?CH.job.id:undefined});
@@ -359,7 +427,7 @@ function keyBox(){
 }
 function taskDialog(j,items,i){CH.replyTo=null;const it=items[i];openChat(j,items,i,'todo-'+i,(it.who?it.who+': ':'')+it.text,'');}
 function renderMail(j,mail){
- const c=el('div',null,'card');const h=el('div',null,'row');h.append(el('h2','Mail'));const comp=el('button','Compose email','sm');comp.type='button';comp.style.marginLeft='auto';comp.addEventListener('click',()=>{CH.replyTo=null;const what=window.prompt('What should the email do? (e.g. "send Jason the quote", "ask the county if a face swap needs a permit")');if(!what)return;openChat(j,null,null,'email-'+Date.now().toString(36),'Email: '+what,'Draft this email for me: '+what);});h.append(comp);c.append(h);
+ const c=el('div',null,'card');const h=el('div',null,'row');h.append(el('h2','Mail'));const comp=el('button','Compose email','sm');comp.type='button';comp.style.marginLeft='auto';comp.addEventListener('click',()=>{openCompose({job:j,to:j.client_email||'',focusTo:!j.client_email});});h.append(comp);c.append(h);
  if(!mail.length){c.append(el('p','No email matched to this job yet. Mail to patrick@atlantawholesaleled.com that mentions the business, address or client shows up here.','hint'));return c;}
  const ul=el('ul',null,'mail');ul.style.listStyle='none';ul.style.padding='0';
  for(const m of mail){const li=el('li');li.append(el('span',m.direction==='out'?'→':'←','dir'),el('b',(m.direction==='out'?m.to_email:m.from_email)||''),document.createTextNode(' · '+(m.subject||'(no subject)')+' · '+fmtDate(m.created_at)));li.title=(m.text_body||'').slice(0,400);const open=(seed)=>{CH.replyTo=m.direction==='in'?{id:m.id,to:m.from_email,subject:/^re:/i.test(m.subject||'')?m.subject:'Re: '+(m.subject||'')}:null;openChat(j,null,null,'mail-'+m.id,'Email: '+(m.subject||'(no subject)'),seed+'\n\nFrom: '+m.from_email+'\nTo: '+m.to_email+'\nSubject: '+m.subject+'\n\n'+(m.text_body||''));};
@@ -426,7 +494,7 @@ async function mailOpen(key,quiet){
  const arch=el('button',t.archived?'Unarchive':'Archive','ghost sm');arch.type='button';arch.addEventListener('click',async()=>{await mailApi('archive',{key,archived:!t.archived});MS.key=null;await mailRefresh();$('mread').replaceChildren(el('div','Select a conversation','mempty'));});mh.append(arch);
  read.append(mh);
  const box=el('div',null,'mmsgs');for(const [i,m] of msgs.entries()){const d=el('div',null,'mmsg'+(m.direction==='out'?' out':'')+(i<msgs.length-1?' closed':''));const mm=el('div',null,'mm');mm.append(el('b',m.direction==='out'?'Atlanta Wholesale LED (me)':short(m.from_email)),el('span','to '+String(m.to_email||'').replace(/<[^>]+>/g,'').trim()+(m.cc_email?' · cc '+m.cc_email:''),'to'),el('span',new Date(m.created_at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'d'));mm.addEventListener('click',()=>d.classList.toggle('closed'));
-  const body=m.text_body||String(m.html_body||'').replace(/<style[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+\n/g,'\n').trim()||'(empty)';d.append(mm,el('div',body,'mb'));box.append(d);}
+  const body=m.text_body||String(m.html_body||'').replace(/<style[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+\n/g,'\n').trim()||'(empty)';d.append(mm,el('div',body,'mb'));if(Array.isArray(m.attachments)&&m.attachments.length){const at=el('div',null,'matts');for(const a of m.attachments){const nm=a.name||a.filename||'attachment';at.append(el('span','📎 '+nm+(a.size?' · '+fmtSize(a.size):''),'chip'));}d.append(at);}box.append(d);}
  read.append(box);
  const last=[...msgs].reverse().find(m=>m.direction==='in')||msgs[msgs.length-1];
  const act=el('div',null,'mact');
@@ -436,13 +504,14 @@ async function mailOpen(key,quiet){
  read.append(act);
 }
 function mailCompose(ctx,mode){
- if(mode==='new'){CH.replyTo=null;CH.blank={to:'',subject:'',body:''};openChat(null,null,null,'compose-'+Date.now().toString(36),'New email','',null);return;}
+ if(mode==='new'){openCompose({job:CUR&&$panel.classList.contains('on')?CUR:null,to:CUR&&$panel.classList.contains('on')?(CUR.client_email||''):'',focusTo:true});return;}
  const {t,m,msgs}=ctx;const sender=m.direction==='in'?m.from_email:m.to_email;const addrs=s=>String(s||'').split(/[,;]/).map(x=>x.replace(/.*<([^>]+)>.*/,'$1').trim().toLowerCase()).filter(x=>x&&!/@atlantawholesaleled\.com$/.test(x)&&x!=='futureledsigns1810@gmail.com');
  const reSub=/^re:/i.test(t.subject)?t.subject:'Re: '+t.subject;const j=t.job_id?{id:t.job_id,client_email:''}:null;const key=t.job_id?null:t.key;
- if(mode==='forward'){CH.replyTo={id:null,to:'',subject:/^fwd?:/i.test(t.subject)?t.subject:'Fwd: '+t.subject,cc:''};const quoted=msgs.map(x=>'---------- '+(x.direction==='out'?'Atlanta Wholesale LED':x.from_email)+' · '+new Date(x.created_at).toLocaleString()+' ----------\n'+(x.text_body||'')).join('\n\n');CH.blank={to:'',subject:CH.replyTo.subject,body:'\n\n'+quoted};openChat(j,null,null,'fwd-'+m.id,'Forward: '+t.subject,'',key);return;}
+ if(mode==='forward'){const fsub=/^fwd?:/i.test(t.subject)?t.subject:'Fwd: '+t.subject;const quoted=msgs.map(x=>'---------- '+(x.direction==='out'?'Atlanta Wholesale LED':x.from_email)+' · '+new Date(x.created_at).toLocaleString()+' ----------\n'+(x.text_body||'')).join('\n\n');openCompose({subject:fsub,body:'\n\n'+SIG+'\n\n'+quoted,job:j,threadKey:key,title:fsub,focusTo:true});return;}
  const cc=mode==='replyall'?[...new Set([...addrs(m.to_email),...addrs(m.cc_email)].filter(x=>x!==addrs(sender)[0]))].join(', '):'';
  CH.replyTo={id:m.id,to:addrs(sender)[0]||sender,subject:reSub,cc};
- openChat(j,null,null,'reply-'+m.id,(mode==='replyall'?'Reply all: ':'Reply: ')+t.subject,'Draft a reply from Patrick to the latest message in this thread. Use what the thread and the job (if any) already say; ask me only for what you cannot know. Put it in the proposal email with to = the sender and subject starting Re:.',key);
+ const quoted='\n\nOn '+new Date(m.created_at).toLocaleString()+', '+(m.direction==='out'?'Atlanta Wholesale LED':m.from_email)+' wrote:\n'+String(m.text_body||'').split('\n').map(l=>'> '+l).join('\n');
+ openCompose({to:addrs(sender)[0]||sender,cc,subject:reSub,body:'\n\n'+SIG+quoted,replyTo:{id:m.id,subject:reSub},job:j,threadKey:key,title:(mode==='replyall'?'Reply all: ':'Reply: ')+t.subject});
 }
 
 
