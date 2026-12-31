@@ -1257,11 +1257,23 @@ function imageFor(p, i, which = 0) {
   return SIL[p.cat];
 }
 
+// Wattage-only searches match the detailed, enumerated Wattage specification.
+function matchesCatalogSearch(p, term) {
+  if (!term) return true;
+  const watts = term.match(/^(\d+(?:\.\d+)?)\s*(?:w|watts?)$/);
+  if (watts) {
+    const spec = (p.specs || []).find(([label]) => label.toLowerCase() === "wattage");
+    if (!spec) return false;
+    const values = [...String(spec[1]).matchAll(/(?:\d+(?:\.\d+)?\s*\/\s*)*\d+(?:\.\d+)?\s*w\b/gi)]
+      .flatMap(([group]) => group.match(/\d+(?:\.\d+)?/g).map(Number));
+    return values.includes(Number(watts[1]));
+  }
+  return (p.name + " " + p.key.join(" ") + " " + CATS[p.cat]).toLowerCase().includes(term);
+}
 function render() {
   const term = q.value.trim().toLowerCase();
   const list = PRODUCTS.map((p, i) => ({ p, i })).filter(({ p }) =>
-    (activeCat === -1 || p.cat === activeCat) &&
-    (!term || (p.name + " " + p.key.join(" ") + " " + CATS[p.cat]).toLowerCase().includes(term))
+    (activeCat === -1 || p.cat === activeCat) && matchesCatalogSearch(p, term)
   );
   grid.innerHTML = list.map(({ p, i }) => `
     <button class="card" type="button" data-i="${i}" aria-label="${p.name}, ${selecting ? "select for catalog" : "view details"}"${selecting ? ` aria-pressed="${selected.has(i)}"` : ""}>
