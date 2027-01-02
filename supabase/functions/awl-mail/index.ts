@@ -98,6 +98,12 @@ Deno.serve(async (req:Request)=>{
    if(action==="link_job"&&data.job_id)await write("awl_job_events","POST",{job_id:data.job_id,text:"Email thread linked: "+t.subject});
    return reply({ok:true});
   }
+  if(action==="att_url"){
+   // one-hour link to an attachment stored in the mail/ or job folders
+   const path=String(data.path||"");if(!/^(mail\/(in\/)?[\w-]+\/|[a-f0-9-]{36}\/[a-z_]+\/)[^\s]+$/.test(path))return reply({error:"Bad path"},400);
+   const r=await store("object/sign/"+bucket+"/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});
+   if(!r.ok)return reply({error:"Attachment not found"},404);return reply({url:base+"/storage/v1"+(await r.json()).signedURL});
+  }
   if(action==="upload"){
    // attachment for an email with no job: signed upload under mail/<id>/<name> in the job-files bucket
    const name=String(data.name||"").replace(/[^\w.() -]+/g,"_").slice(0,200);const ext=name.split(".").pop()?.toLowerCase()||"";const type=types[ext];
@@ -111,7 +117,7 @@ Deno.serve(async (req:Request)=>{
    const to=String(data.to||"").split(/[,;\s]+/).map(addr).filter(Boolean);const cc=String(data.cc||"").split(/[,;\s]+/).map(addr).filter(Boolean);const bcc=String(data.bcc||"").split(/[,;\s]+/).map(addr).filter(Boolean);
    // attachments: files already in the job-files bucket (a job's folder or mail/…), fetched server-side and sent base64; 25 MB total
    const attIn:any[]=Array.isArray(data.attachments)?data.attachments.slice(0,15):[];const attachments:any[]=[];const attMeta:any[]=[];let total=0;
-   for(const a of attIn){const path=String(a?.path||"");if(!/^(mail\/[\w-]+\/|[a-f0-9-]{36}\/[a-z_]+\/)[^\s]+$/.test(path))return reply({error:"Bad attachment path"},400);
+   for(const a of attIn){const path=String(a?.path||"");if(!/^(mail\/(in\/)?[\w-]+\/|[a-f0-9-]{36}\/[a-z_]+\/)[^\s]+$/.test(path))return reply({error:"Bad attachment path"},400);
     const r=await store("object/"+bucket+"/"+path);if(!r.ok)return reply({error:"Attachment not found: "+(a.name||path)},400);
     const buf=new Uint8Array(await r.arrayBuffer());total+=buf.length;if(total>25*1048576)return reply({error:"Attachments total more than 25 MB"},413);
     let b64="";for(let i=0;i<buf.length;i+=0x8000)b64+=String.fromCharCode(...buf.subarray(i,i+0x8000));

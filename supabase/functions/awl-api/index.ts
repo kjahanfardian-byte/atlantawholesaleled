@@ -401,12 +401,41 @@ Deno.serve(async (req) => {
         if (pr) prospectId = pr.id;
       }
       const text = parsed.text || (parsed.html ? String(parsed.html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "");
-      const { error } = await db.from("awl_messages").insert({
+      const { data: row, error } = await db.from("awl_messages").insert({
         prospect_id: prospectId, direction: "in", from_email: fromEmail, to_email: toEmail,
         subject: parsed.subject || "(no subject)", text_body: text.slice(0, 50000), html_body: parsed.html ? String(parsed.html).slice(0, 200000) : null,
         message_id: parsed.messageId || null, in_reply_to: inReplyTo, references_header: parsed.references || null, status: "received",
-      });
+      }).select("id,job_id").maybeSingle();
       if (error) throw error;
+      // attachments: keep the real ones (skip tiny inline signature images), store them, and file them on the job the mail was matched to
+      if (row && Array.isArray(parsed.attachments) && parsed.attachments.length) {
+        const atts: any[] = []; const filed: string[] = [];
+        const guessKind = (n: string) => { const x = n.toLowerCase(); if (/landlord|authori[sz]ation|owner[_ -]?letter/.test(x)) return "landlord"; if (/sealed|approved[_ -]?permit/.test(x)) return "sealed"; if (/permit|application|z\.sap|affidavit|signed/.test(x)) return "permit_package"; if (/licen[sc]e|occupational|tax[_ -]?cert/.test(x)) return "license"; if (/spec/.test(x)) return "spec"; if (/plat|site[_ -]?plan|survey/.test(x)) return "siteplan"; if (/pamphlet|proposal|quote|estimate|invoice/.test(x)) return "pamphlet"; if (/\.(svg|ai|eps)$/.test(x)) return "vector"; return "other"; };
+        for (const a of parsed.attachments.slice(0, 20)) {
+          try {
+            const buf: Uint8Array = a.content instanceof ArrayBuffer ? new Uint8Array(a.content) : (a.content instanceof Uint8Array ? a.content : new Uint8Array(0));
+            const type = String(a.mimeType || "application/octet-stream");
+            if (!buf.length || buf.length > 25 * 1048576) continue;
+            if (a.disposition === "inline" && buf.length < 60000) continue; // signature logos, tracking pixels
+            const name = String(a.filename || ("attachment-" + (atts.length + 1) + (type.includes("pdf") ? ".pdf" : type.startsWith("image/") ? "." + (type.split("/")[1] || "png") : ""))).replace(/[^\w.() -]+/g, "_").slice(0, 200);
+            const path = "mail/in/" + row.id + "/" + name;
+            const up = await db.storage.from("awl-job-files").upload(path, buf, { contentType: type, upsert: true });
+            if (up.error) continue;
+            atts.push({ name, path, size: buf.length, type });
+            if (row.job_id) {
+              const kind = guessKind(name);
+              const jpath = row.job_id + "/" + kind + "/" + crypto.randomUUID() + "-" + name;
+              const cp = await db.storage.from("awl-job-files").copy(path, jpath);
+              if (!cp.error) {
+                await db.from("awl_job_files").insert({ job_id: row.job_id, kind, name, path: jpath, type, size: buf.length, meta: { from: "email", message_id: row.id, sender: fromEmail } });
+                filed.push(kind.replace("_", " ") + ": " + name);
+              }
+            }
+          } catch (_) { /* one bad attachment never blocks the mail */ }
+        }
+        if (atts.length) await db.from("awl_messages").update({ attachments: atts }).eq("id", row.id);
+        if (filed.length && row.job_id) await db.from("awl_job_events").insert({ job_id: row.job_id, text: "Filed from " + fromEmail + "'s email \"" + String(parsed.subject || "").slice(0, 80) + "\": " + filed.join(", ").slice(0, 400) });
+      }
       if (prospectId) {
         await db.from("awl_prospects").update({ status: "replied", updated_at: new Date().toISOString() }).eq("id", prospectId).in("status", ["new", "contacted", "skip"]);
         const fromName = parsed.from?.name || null;
