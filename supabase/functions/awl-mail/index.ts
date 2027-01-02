@@ -1,5 +1,5 @@
 // awl-mail — Gmail-style mailbox for patrick@atlantawholesaleled.com (+ connected Gmail accounts) inside the Jobs page.
-// actions: threads {folder,q} · thread {key} · mark_read {key,read} · archive {key,archived} · link_job {key,job_id|null} · send {to,cc,subject,body,in_reply_to,forward_of}
+// actions: threads {folder,q} · thread {key} · mark_read · archive · link_job (files the thread attachments on the job) · att_url {path} · att_urls {paths} · upload {name} · file_on_job {message_id,path,job_id} · restore_attachment (staff key) · send {to,cc,bcc,subject,body,in_reply_to,job_id,attachments}
 const origin = new Set(["https://atlantawholesaleled.com","https://www.atlantawholesaleled.com"]);
 const enc=new TextEncoder();
 const bytes=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
@@ -7,6 +7,10 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]
 const norm=(s:string)=>String(s||"").replace(/^\s*((re|fw|fwd|aw|sv|automatic reply|auto(matic)?[- ]?reply|autoreply|out of office)\s*:\s*|\[(external|ext)\]\s*)+/i,"").replace(/\s+/g," ").trim().toLowerCase();
 const addr=(s:string)=>{const m=String(s||"").match(/<([^>]+)>/);return (m?m[1]:String(s||"")).trim().toLowerCase();};
 const ours=(e:string)=>/@atlantawholesaleled\.com$/i.test(e)||/^futureledsigns1810@gmail\.com$/i.test(e);
+const isImg=(a:any)=>/^image\//i.test(String(a?.type||""))||/\.(png|jpe?g|webp|gif|heic|heif|bmp|svg)$/i.test(String(a?.name||""));
+const PATH_RE=/^(mail\/(in\/)?[\w-]+\/|[a-f0-9-]{36}\/[a-z_]+\/)[^\s]+$/;
+// where an emailed file belongs on a job, from its name
+const guessKind=(n:string)=>{const x=String(n||"").toLowerCase();if(/landlord|authori[sz]ation|owner[_ -]?letter/.test(x))return "landlord";if(/sealed|approved[_ -]?permit/.test(x))return "sealed";if(/permit|application|z\.sap|affidavit|signed/.test(x))return "permit_package";if(/licen[sc]e|occupational|tax[_ -]?cert/.test(x))return "license";if(/spec/.test(x))return "spec";if(/plat|site[_ -]?plan|survey/.test(x))return "siteplan";if(/pamphlet|proposal|quote|estimate|invoice/.test(x))return "pamphlet";if(/\.(svg|ai|eps)$/.test(x))return "vector";if(/\.(png|jpe?g|webp|gif|heic|heif)$/.test(x))return "before";return "other";};
 
 Deno.serve(async (req:Request)=>{
  const site=req.headers.get("Origin")||"";
@@ -25,7 +29,18 @@ Deno.serve(async (req:Request)=>{
  const read=async(path:string)=>{const r=await sb(path);if(!r.ok)throw Error("read "+path+" "+r.status);return r.json();};
  const write=async(path:string,method:string,payload:unknown,prefer="return=minimal")=>{const r=await sb(path,{method,body:JSON.stringify(payload),headers:{Prefer:prefer}});if(!r.ok)throw Error("write "+path+" "+r.status+" "+await r.text());return prefer.includes("representation")?r.json():null;};
  const store=(path:string,init:RequestInit={})=>fetch(base+"/storage/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,...(init.headers||{})}});
- const bucket="awl-job-files";const types:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",heic:"image/heic",pdf:"application/pdf",zip:"application/zip",svg:"image/svg+xml"};
+ const bucket="awl-job-files";
+ // copy one stored mail attachment into a job's Files (skips ones already filed from that message)
+ const fileOnJob=async(jobId:string,m:any,a:any)=>{
+  const have=await read("awl_job_files?select=id&job_id=eq."+jobId+"&meta->>message_id=eq."+m.id+"&name=eq."+encodeURIComponent(String(a.name||"")));
+  if(have.length)return null;
+  const kind=guessKind(a.name);const jpath=jobId+"/"+kind+"/"+crypto.randomUUID()+"-"+String(a.name||"file").replace(/[^\w.() -]+/g,"_").slice(0,200);
+  const cp=await store("object/copy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bucketId:bucket,sourceKey:a.path,destinationKey:jpath})});
+  if(!cp.ok)return null;
+  await write("awl_job_files","POST",{job_id:jobId,kind,name:a.name,path:jpath,type:a.type||null,size:a.size||null,meta:{from:"email",message_id:m.id,sender:m.from_email}});
+  return kind.replace("_"," ")+": "+a.name;
+ };
+ const types:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",heic:"image/heic",pdf:"application/pdf",zip:"application/zip",svg:"image/svg+xml"};
  const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key,resend_api_key,from_email,reply_to)")).map((r:{key:string,value:string})=>[r.key,r.value]));
  let authed=false;const key=req.headers.get("x-awl-key")||data.key;
  if(typeof key==="string"&&settings.jobs_api_key&&key===settings.jobs_api_key)authed=true;
@@ -62,7 +77,9 @@ Deno.serve(async (req:Request)=>{
     ms.sort((a,b)=>a.created_at<b.created_at?-1:1);const last=ms[ms.length-1];const first=ms[0];
     const people=[...new Set(ms.flatMap((m:any)=>[addr(m.from_email),addr(m.to_email)]).filter(e=>e&&!ours(e)))];
     const jobId=ms.map((m:any)=>m.job_id).find(Boolean)||null;
-    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||"").replace(/<[^>]+>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim().slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),ids:ms.map((m:any)=>m.id)};
+    const atts=ms.reduce((n:number,m:any)=>n+(Array.isArray(m.attachments)?m.attachments.length:0),0);
+    const imgs=ms.reduce((n:number,m:any)=>n+(Array.isArray(m.attachments)?m.attachments.filter((a:any)=>isImg(a)).length:0),0);
+    return {key:find(first.id),subject:first.subject||last.subject||"(no subject)",snippet:String(last.text_body||"").replace(/<[^>]+>/g," ").replace(/&nbsp;|&#160;/g," ").replace(/\s+/g," ").trim().slice(0,140),last_at:last.created_at,count:ms.length,unread:ms.filter((m:any)=>m.direction==="in"&&!m.is_read).length,people,last_from:last.direction==="out"?"me":addr(last.from_email),has_in:ms.some((m:any)=>m.direction==="in"),has_out:ms.some((m:any)=>m.direction==="out"),archived:ms.every((m:any)=>m.archived),job_id:jobId,job_name:jobId?jobById.get(jobId)?.name||null:null,prospect:ms.some((m:any)=>m.prospect_id),atts,imgs,ids:ms.map((m:any)=>m.id)};
    });
    threads.sort((a,b)=>a.last_at<b.last_at?1:-1);
    return threads;
@@ -95,14 +112,53 @@ Deno.serve(async (req:Request)=>{
    if(action==="archive")patch.archived=!!data.archived;
    if(action==="link_job"){if(data.job_id!==null&&!uuid.test(String(data.job_id||"")))return reply({error:"job_id"},400);patch.job_id=data.job_id;}
    await write("awl_messages?id=in.("+t.ids.join(",")+")","PATCH",patch);
-   if(action==="link_job"&&data.job_id)await write("awl_job_events","POST",{job_id:data.job_id,text:"Email thread linked: "+t.subject});
+   if(action==="link_job"&&data.job_id){
+    // the thread's attachments go onto the job's Files too
+    const filed:string[]=[];const msgs=(await read("awl_messages?select=id,from_email,subject,attachments&id=in.("+t.ids.join(",")+")"));
+    for(const m of msgs)for(const a of (Array.isArray(m.attachments)?m.attachments:[]))if(a?.path&&PATH_RE.test(a.path)){try{const f=await fileOnJob(data.job_id,m,a);if(f)filed.push(f);}catch{}}
+    await write("awl_job_events","POST",{job_id:data.job_id,text:"Email thread linked: "+t.subject+(filed.length?" · filed "+filed.join(", ").slice(0,400):"")});
+   }
    return reply({ok:true});
   }
   if(action==="att_url"){
    // one-hour link to an attachment stored in the mail/ or job folders
-   const path=String(data.path||"");if(!/^(mail\/(in\/)?[\w-]+\/|[a-f0-9-]{36}\/[a-z_]+\/)[^\s]+$/.test(path))return reply({error:"Bad path"},400);
+   const path=String(data.path||"");if(!PATH_RE.test(path))return reply({error:"Bad path"},400);
    const r=await store("object/sign/"+bucket+"/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});
    if(!r.ok)return reply({error:"Attachment not found"},404);return reply({url:base+"/storage/v1"+(await r.json()).signedURL});
+  }
+  if(action==="att_urls"){
+   // one-hour links for a whole thread's attachments in one call (thumbnails)
+   const paths=[...new Set((Array.isArray(data.paths)?data.paths:[]).map(String).filter(p=>PATH_RE.test(p)))].slice(0,60);
+   if(!paths.length)return reply({urls:{}});
+   const r=await store("object/sign/"+bucket,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600,paths})});
+   if(!r.ok)throw Error("sign batch "+r.status);const out:Record<string,string>={};for(const x of await r.json())if(x?.signedURL&&!x.error)out[x.path]=base+"/storage/v1"+x.signedURL;
+   return reply({urls:out});
+  }
+  if(action==="file_on_job"){
+   // put one attachment from a thread onto a job's Files by hand
+   if(!uuid.test(String(data.message_id||""))||!uuid.test(String(data.job_id||"")))return reply({error:"ids"},400);
+   const [m]=await read("awl_messages?select=id,from_email,subject,attachments&id=eq."+data.message_id);if(!m)return reply({error:"Message not found"},404);
+   const a=(Array.isArray(m.attachments)?m.attachments:[]).find((x:any)=>x.path===data.path);if(!a)return reply({error:"Attachment not found"},404);
+   const f=await fileOnJob(data.job_id,m,a);
+   if(f)await write("awl_job_events","POST",{job_id:data.job_id,text:"Filed from "+m.from_email+"'s email \""+String(m.subject||"").slice(0,80)+"\": "+f});
+   return reply({ok:true,filed:f||"already on the job"});
+  }
+  if(action==="restore_attachment"){
+   // staff-key only: rebuild an attachment that the old inbound pipeline dropped, from base64 chunks staged in awl_blob_chunks(key,seq,data)
+   if(!(typeof key==="string"&&key===settings.jobs_api_key))return unauth();
+   if(!uuid.test(String(data.message_id||"")))return reply({error:"message_id"},400);
+   const ck=String(data.chunk_key||"");if(!/^[\w-]{4,80}$/.test(ck))return reply({error:"chunk_key"},400);
+   const name=String(data.name||"").replace(/[^\w.() -]+/g,"_").slice(0,200);const type=String(data.type||types[name.split(".").pop()?.toLowerCase()||""]||"application/octet-stream");if(!name)return reply({error:"name"},400);
+   const [m]=await read("awl_messages?select=id,job_id,from_email,subject,attachments&id=eq."+data.message_id);if(!m)return reply({error:"Message not found"},404);
+   const chunks=await read("awl_blob_chunks?select=seq,data&chunk_key=eq."+encodeURIComponent(ck)+"&order=seq.asc");if(!chunks.length)return reply({error:"No chunks staged"},400);
+   const bin=atob(chunks.map((c:any)=>c.data).join(""));const buf=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
+   const path="mail/in/"+m.id+"/"+name;
+   const up=await store("object/"+bucket+"/"+path,{method:"POST",headers:{"Content-Type":type,"x-upsert":"true"},body:buf});if(!up.ok)throw Error("upload "+up.status+" "+await up.text());
+   const att={name,path,size:buf.length,type};const atts=(Array.isArray(m.attachments)?m.attachments:[]).filter((a:any)=>a.path!==path).concat([att]);
+   await write("awl_messages?id=eq."+m.id,"PATCH",{attachments:atts});
+   let filed:string|null=null;if(m.job_id&&data.file_on_job!==false){filed=await fileOnJob(m.job_id,m,att);if(filed)await write("awl_job_events","POST",{job_id:m.job_id,text:"Filed from "+m.from_email+"'s email \""+String(m.subject||"").slice(0,80)+"\": "+filed});}
+   await sb("awl_blob_chunks?chunk_key=eq."+encodeURIComponent(ck),{method:"DELETE"});
+   return reply({ok:true,attachment:att,filed});
   }
   if(action==="upload"){
    // attachment for an email with no job: signed upload under mail/<id>/<name> in the job-files bucket
