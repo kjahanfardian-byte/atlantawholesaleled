@@ -30,6 +30,7 @@ Deno.serve(async (req:Request)=>{
  const write=async(path:string,method:string,payload:unknown,prefer="return=minimal")=>{const r=await sb(path,{method,body:JSON.stringify(payload),headers:{Prefer:prefer}});if(!r.ok)throw Error("write "+path+" "+r.status+" "+await r.text());return prefer.includes("representation")?r.json():null;};
  const store=(path:string,init:RequestInit={})=>fetch(base+"/storage/v1/"+path,{...init,headers:{apikey:service,Authorization:"Bearer "+service,...(init.headers||{})}});
  const bucket="awl-job-files";
+ const types:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",heic:"image/heic",pdf:"application/pdf",zip:"application/zip",svg:"image/svg+xml"};
  // copy one stored mail attachment into a job's Files (skips ones already filed from that message)
  const fileOnJob=async(jobId:string,m:any,a:any)=>{
   const have=await read("awl_job_files?select=id&job_id=eq."+jobId+"&meta->>message_id=eq."+m.id+"&name=eq."+encodeURIComponent(String(a.name||"")));
@@ -37,10 +38,11 @@ Deno.serve(async (req:Request)=>{
   const kind=guessKind(a.name);const jpath=jobId+"/"+kind+"/"+crypto.randomUUID()+"-"+String(a.name||"file").replace(/[^\w.() -]+/g,"_").slice(0,200);
   const cp=await store("object/copy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bucketId:bucket,sourceKey:a.path,destinationKey:jpath})});
   if(!cp.ok)return null;
-  await write("awl_job_files","POST",{job_id:jobId,kind,name:a.name,path:jpath,type:a.type||null,size:a.size||null,meta:{from:"email",message_id:m.id,sender:m.from_email}});
+  const type=a.type||types[String(a.name||"").split(".").pop()?.toLowerCase()||""]||"application/octet-stream";
+  try{await write("awl_job_files","POST",{job_id:jobId,kind,name:a.name,path:jpath,type,size:a.size||null,meta:{from:"email",message_id:m.id,sender:m.from_email}});}
+  catch(e){await store("object/"+bucket+"/"+jpath,{method:"DELETE"}).catch(()=>{});throw e;}
   return kind.replace("_"," ")+": "+a.name;
  };
- const types:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",heic:"image/heic",pdf:"application/pdf",zip:"application/zip",svg:"image/svg+xml"};
  const settings=Object.fromEntries((await read("awl_settings?select=key,value&key=in.(session_secret,admin_email,jobs_api_key,resend_api_key,from_email,reply_to)")).map((r:{key:string,value:string})=>[r.key,r.value]));
  let authed=false;const key=req.headers.get("x-awl-key")||data.key;
  if(typeof key==="string"&&settings.jobs_api_key&&key===settings.jobs_api_key)authed=true;
